@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash, timingSafeEqual } from 'node:crypto';
 
 const { SUPABASE_URL, SUPABASE_SECRET_KEY: KEY, PORT = 3000, DEFAULT_REGION = 'eu', ALLOWED_ORIGINS = '' } = process.env;
 // Rules live in the policies table. A site stays on its version until it accepts a newer one.
@@ -115,6 +115,21 @@ async function collect(body, headers, geo) {
   return { stored: true, semo_bid: bid, semo_sid: session.semo_sid, maxAge: rule.days * 86400 };
 }
 
+// Admin pages: HTTP Basic auth, any user name, password from ADMIN_PASSWORD.
+let failures = 0;
+setInterval(() => failures = 0, 60000);
+const sha = v => createHash('sha256').update(v).digest();
+function authorized(req, res) {
+  const { ADMIN_PASSWORD } = process.env;
+  if (!ADMIN_PASSWORD) return void res.writeHead(404).end();
+  if (failures >= 20) return void res.writeHead(429).end('Too many attempts. Wait a minute.');
+  const given = Buffer.from((req.headers.authorization || '').replace(/^Basic /, ''), 'base64').toString();
+  const password = given.slice(given.indexOf(':') + 1);
+  if (req.headers.authorization && timingSafeEqual(sha(password), sha(ADMIN_PASSWORD))) return true;
+  if (req.headers.authorization) failures++;
+  res.writeHead(401, { 'www-authenticate': 'Basic realm="SEMOptimizer", charset="UTF-8"' }).end();
+}
+
 const file = async (res, name, type) => res.writeHead(200, { 'content-type': type }).end(await readFile(new URL(name, import.meta.url)));
 
 http.createServer(async (req, res) => {
@@ -122,6 +137,16 @@ http.createServer(async (req, res) => {
     const path = req.url.split('?')[0];
     if (req.method === 'GET' && (path === '/' || path === '/index.html')) return await file(res, 'index.html', 'text/html; charset=utf-8');
     if (req.method === 'GET' && (path === '/sem.js' || path === '/_semo/sem.js')) return await file(res, 'public/sem.js', 'text/javascript');
+    if (req.method === 'GET' && (path === '/admin' || path === '/admin/data')) {
+      if (!authorized(req, res)) return;
+      res.setHeader('cache-control', 'no-store');
+      if (path === '/admin') return await file(res, 'public/admin.html', 'text/html; charset=utf-8');
+      const [events, unknown] = await Promise.all([
+        db('events?select=at,name,path,region,preset_version,consent,dropped,semo_sid,sessions(site,source,medium,campaign,referrer_domain,params)&order=at.desc&limit=50'),
+        db('unknown_params?select=name,value,site,seen_at&order=seen_at.desc&limit=50'),
+      ]);
+      return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ events, unknown }));
+    }
     if (req.method === 'POST' && path === '/_semo/collect') {
       const origin = req.headers.origin;
       if (!ALLOWED_ORIGINS.split(',').includes(origin)) return res.writeHead(403).end();
