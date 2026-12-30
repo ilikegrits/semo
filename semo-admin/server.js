@@ -1,0 +1,171 @@
+import http from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { randomUUID, createHash, timingSafeEqual } from 'node:crypto';
+
+const { SUPABASE_URL, SUPABASE_SECRET_KEY: KEY, PORT = 3000, DEFAULT_REGION = 'eu', ALLOWED_ORIGINS = '' } = process.env;
+// Rules live in the policies table. A site stays on its version until it accepts a newer one.
+const BASELINE = '2026-12';
+const EU = 'AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE IS LI NO GB CH'.split(' ');
+
+function regionOf(h) { // Cloudflare location headers, if present
+  const c = h['cf-ipcountry'], r = h['cf-region-code'];
+  if (!c || c === 'XX') return DEFAULT_REGION;
+  if (EU.includes(c) || (c === 'CA' && (!r || r === 'QC'))) return 'eu';
+  if (c === 'CA') return 'ca';
+  if (c === 'US') return r === 'CA' ? 'us_ca' : 'us';
+  return 'eu';
+}
+
+async function db(path, method = 'GET', body) {
+  const headers = { apikey: KEY, 'content-type': 'application/json', prefer: 'return=representation' };
+  if (KEY.startsWith('eyJ')) headers.authorization = `Bearer ${KEY}`;
+  const r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, { method, headers, body: body && JSON.stringify(body) });
+  if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
+  return r.status === 204 ? [] : r.json();
+}
+
+let sites = new Map(), policies = new Map(), policyLoaded = 0;
+async function policyFor(host) {
+  if (Date.now() - policyLoaded > 60000) {
+    sites = new Map((await db('sites')).map(x => [x.host, x]));
+    policies = new Map((await db('policies')).map(x => [x.version, x.rules]));
+    policyLoaded = Date.now();
+  }
+  const site = sites.get(host);
+  if (!site || site.enforced === 'suspended') return null; // not set up, or suspended
+  const version = site.policy_version || BASELINE;
+  return { level: site.enforced || site.consent_level, version, rules: policies.get(version) };
+}
+
+let registry = new Map(), loaded = 0;
+async function parameters() {
+  if (Date.now() - loaded > 60000) {
+    registry = new Map((await db('parameters?active=is.true')).map(p => [p.name.toLowerCase(), p]));
+    loaded = Date.now();
+  }
+  return registry;
+}
+
+function classify(params, reg, ref) {
+  const medium = params.utm_medium, campaign = params.utm_campaign || params.gad_campaignid || params.campaignid;
+  const paid = /cpc|ppc|paid|display/i.test(medium || '');
+  const click = Object.keys(params).map(k => reg.get(k)).find(p => p?.is_click_id && (p.name !== 'fbclid' || paid));
+  if (click) return { source: click.platform, medium: 'paid', campaign };
+  if (params.utm_source) return { source: params.utm_source, medium: medium || null, campaign };
+  if (!ref) return { source: 'direct', medium: 'none' };
+  const rules = [['ai', /chatgpt|openai|claude\.ai|perplexity|gemini\.google|copilot/], ['maps', /maps\./],
+    ['organic', /(^|\.)(google|bing|duckduckgo|yahoo|yandex|ecosia)\./], ['social', /facebook|instagram|linkedin|tiktok|pinterest|reddit|twitter|(^|\.)t\.co$|(^|\.)x\.com$/]];
+  return { source: ref, medium: rules.find(([, re]) => re.test(ref))?.[0] || 'referral' };
+}
+
+const host = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return null; } };
+
+const cookie = (h, n) => h.cookie?.match(new RegExp('(?:^|; )' + n + '=([^;]*)'))?.[1];
+const setCookie = (n, v, age) => `${n}=${v}; Path=/_semo; Max-Age=${age}; HttpOnly; Secure; SameSite=Lax`;
+
+async function collect(body, headers, geo) {
+  const policy = await policyFor(host(body.url));
+  if (!policy) return { stored: false };
+  const region = regionOf(geo), { level, version, rules } = policy;
+  const rule = level === 'medium' ? rules.medium[region] || rules.medium.eu : rules[level];
+  const gpc = headers['sec-gpc'] === '1' || body.gpc === true;
+  const allow = k => !(gpc && rule.gpc.includes(k)) && (typeof body.consent?.[k] === 'boolean' ? body.consent[k] : rule[k]);
+  const consent = { analytics: allow('analytics'), ads: allow('ads'), gpc };
+  if (!consent.analytics) return { stored: false };
+
+  if (body.proxy) { body.semo_bid = cookie(headers, 'semo_srv_bid') || body.semo_bid; body.semo_sid = cookie(headers, 'semo_srv_sid') || body.semo_sid; }
+  const url = new URL(body.url), site = host(body.url), reg = await parameters();
+  const params = {}, dropped = [], unknown = [];
+  for (const [rawKey, raw] of url.searchParams) {
+    const k = rawKey.toLowerCase().slice(0, 64), v = raw.slice(0, 500), p = reg.get(k);
+    if (p) { if (p.category === 'ads' && !consent.ads) dropped.push(k); else params[k] = v.includes('@') ? '[removed]' : v; }
+    else {
+      const likely = /(clid|cid)$/.test(k) || /^(?=.*\d)(?=.*[a-z])[\w-]{20,}$/i.test(v);
+      unknown.push({ name: k, value: likely && consent.ads ? v : null, site });
+    }
+  }
+  let ref = host(body.ref); if (ref === site) ref = null;
+  const found = classify(params, reg, ref);
+
+  let bid = /^b_[\w-]{36}$/.test(body.semo_bid) ? body.semo_bid : null, key;
+  if (bid) key = (await db(`id_aliases?semo_bid=eq.${bid}`))[0]?.semo_vid;
+  if (!key) {
+    bid = `b_${randomUUID()}`;
+    key = (await db('visitors', 'POST', {}))[0].semo_vid;
+    await db('id_aliases', 'POST', { semo_bid: bid, semo_vid: key });
+  }
+  let session;
+  if (/^s_[\w-]{36}$/.test(body.semo_sid)) session = (await db(`sessions?semo_sid=eq.${body.semo_sid}&semo_vid=eq.${key}`))[0];
+  const campaignHit = Object.keys(params).some(k => k === 'utm_source' || reg.get(k)?.is_click_id);
+  const changed = !body.update && campaignHit && JSON.stringify(Object.entries(params).sort()) !== JSON.stringify(Object.entries(session?.params || {}).sort());
+  const fresh = !session || changed || Date.now() - Date.parse(session.last_seen) > 30 * 60000;
+  const now = new Date().toISOString();
+  if (fresh) {
+    session = { semo_sid: `s_${randomUUID()}`, semo_vid: key, site, ...found, referrer_domain: ref, landing_path: url.pathname, params };
+    await db('sessions', 'POST', session);
+  } else {
+    const patch = { last_seen: now };
+    if (body.update && campaignHit) Object.assign(patch, found, { params });
+    await db(`sessions?semo_sid=eq.${session.semo_sid}`, 'PATCH', patch);
+  }
+  if (!body.update) {
+    await db('events', 'POST', { semo_sid: session.semo_sid, name: 'pageview', path: url.pathname, region, preset_version: `${version}-${level}`, consent, dropped });
+    if (unknown.length) await db('unknown_params', 'POST', unknown.slice(0, 20).map(u => ({ ...u, semo_sid: session.semo_sid })));
+  }
+  return { stored: true, semo_bid: bid, semo_sid: session.semo_sid, maxAge: rule.days * 86400 };
+}
+
+// Admin pages: HTTP Basic auth, any user name, password from ADMIN_PASSWORD.
+let failures = 0;
+setInterval(() => failures = 0, 60000);
+const sha = v => createHash('sha256').update(v).digest();
+function authorized(req, res) {
+  const { ADMIN_PASSWORD } = process.env;
+  if (!ADMIN_PASSWORD) return void res.writeHead(404).end();
+  if (failures >= 20) return void res.writeHead(429).end('Too many attempts. Wait a minute.');
+  const given = Buffer.from((req.headers.authorization || '').replace(/^Basic /, ''), 'base64').toString();
+  const password = given.slice(given.indexOf(':') + 1);
+  if (req.headers.authorization && timingSafeEqual(sha(password), sha(ADMIN_PASSWORD))) return true;
+  if (req.headers.authorization) failures++;
+  res.writeHead(401, { 'www-authenticate': 'Basic realm="SEMOptimizer", charset="UTF-8"' }).end();
+}
+
+const file = async (res, name, type) => res.writeHead(200, { 'content-type': type }).end(await readFile(new URL(name, import.meta.url)));
+
+http.createServer(async (req, res) => {
+  try {
+    const path = req.url.split('?')[0];
+    if (req.method === 'GET' && (path === '/' || path === '/index.html')) return await file(res, 'index.html', 'text/html; charset=utf-8');
+    if (req.method === 'GET' && (path === '/sem.js' || path === '/_semo/sem.js')) return await file(res, 'public/sem.js', 'text/javascript');
+    if (req.method === 'GET' && (path === '/admin' || path === '/admin/data')) {
+      if (!authorized(req, res)) return;
+      res.setHeader('cache-control', 'no-store');
+      if (path === '/admin') return await file(res, 'public/admin.html', 'text/html; charset=utf-8');
+      const [events, unknown] = await Promise.all([
+        db('events?select=at,name,path,region,preset_version,consent,dropped,semo_sid,sessions(site,source,medium,campaign,referrer_domain,params)&order=at.desc&limit=50'),
+        db('unknown_params?select=name,value,site,seen_at&order=seen_at.desc&limit=50'),
+      ]);
+      return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ events, unknown }));
+    }
+    if (req.method === 'POST' && path === '/_semo/collect') {
+      const origin = req.headers.origin;
+      if (!ALLOWED_ORIGINS.split(',').includes(origin)) return res.writeHead(403).end();
+      let text = '';
+      for await (const chunk of req) { text += chunk; if (text.length > 8000) return res.writeHead(413).end(); }
+      const body = JSON.parse(text);
+      // A client's proxy hides the visitor's location, so there only the headers it forwards count.
+      const ownSite = host(origin) === host(`https://${req.headers.host}`);
+      const geo = body.proxy && !ownSite ? { 'cf-ipcountry': req.headers['x-semo-country'], 'cf-region-code': req.headers['x-semo-region'] } : req.headers;
+      const out = await collect(body, req.headers, geo);
+      const head = { 'content-type': 'application/json', 'cache-control': 'no-store', 'access-control-allow-origin': origin };
+      if (body.proxy) head['set-cookie'] = out.stored
+        ? [setCookie('semo_srv_bid', out.semo_bid, out.maxAge), setCookie('semo_srv_sid', out.semo_sid, 1800)]
+        : [setCookie('semo_srv_bid', '', 0), setCookie('semo_srv_sid', '', 0)];
+      return res.writeHead(200, head).end(JSON.stringify({ semo: 1, ...out }));
+    }
+    res.writeHead(404).end();
+  } catch (e) { console.error(e.message); res.writeHead(500).end(); }
+}).listen(PORT, '0.0.0.0');
+
+// delete held unknown values after 30 days
+setInterval(() => db(`unknown_params?seen_at=lt.${new Date(Date.now() - 30 * 864e5).toISOString()}`, 'DELETE').catch(e => console.error(e.message)), 864e5);

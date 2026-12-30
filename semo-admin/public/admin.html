@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
+<title>SEMOptimizer live visits</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 14px system-ui, sans-serif; margin: 1.5rem; }
+  .wrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; vertical-align: top; padding: .4rem .6rem; border-bottom: 1px solid #8884; }
+  td { overflow-wrap: anywhere; }
+  tr.mine { background: #2a72; }
+  button, label { margin-right: 1rem; }
+</style>
+</head>
+<body>
+<h1>Live visits</h1>
+<p>
+  <button id="test">Start test visit</button>
+  <label><input type="checkbox" id="only"> Only my test visit</label>
+  <span id="status"></span>
+</p>
+<div class="wrap"><table id="events"></table></div>
+<h2>Unrecognized parameters</h2>
+<div class="wrap"><table id="unknown"></table></div>
+<script>
+const $ = id => document.getElementById(id);
+const sid = () => document.cookie.match(/(?:^|; )semo_sid=([^;]*)/)?.[1];
+const pairs = o => Object.entries(o || {}).map(([k, v]) => `${k}=${v}`).join('\n');
+function table(el, head, rows) { // textContent only: visitor data is untrusted
+  el.replaceChildren();
+  [head, ...rows].forEach((row, i) => {
+    const tr = el.insertRow();
+    if (row.mine) tr.className = 'mine';
+    for (const value of row.cells || row) {
+      const cell = tr.appendChild(document.createElement(i ? 'td' : 'th'));
+      cell.textContent = value ?? '';
+      cell.style.whiteSpace = 'pre-line';
+    }
+  });
+}
+async function refresh() {
+  try {
+    const r = await fetch('/admin/data');
+    if (!r.ok) throw new Error(r.status);
+    const d = await r.json(), mine = sid();
+    table($('events'), ['Time', 'Site and page', 'Source / medium', 'Stored parameters', 'Dropped', 'Consent', 'Region, policy'],
+      d.events.filter(e => !$('only').checked || e.semo_sid === mine).map(e => ({ mine: e.semo_sid === mine, cells: [
+        new Date(e.at).toLocaleTimeString(), `${e.sessions.site}${e.path}`,
+        `${e.sessions.source} / ${e.sessions.medium ?? ''}\n${e.sessions.campaign ?? ''}`, pairs(e.sessions.params),
+        e.dropped?.length ? `${e.dropped.join(', ')}\n(${e.consent.gpc ? 'opt-out signal' : 'no ad consent'})` : '',
+        pairs(e.consent), `${e.region}\n${e.preset_version}`] })));
+    table($('unknown'), ['Seen', 'Site', 'Name', 'Held value'],
+      d.unknown.map(u => [new Date(u.seen_at).toLocaleString(), u.site, u.name, u.value]));
+    $('status').textContent = 'Updated ' + new Date().toLocaleTimeString();
+  } catch (e) { $('status').textContent = 'Could not load: ' + e.message; }
+  setTimeout(refresh, 3000);
+}
+$('test').onclick = () => {
+  $('only').checked = true;
+  const id = Date.now().toString(36);
+  window.open(`/?utm_source=test&utm_medium=cpc&utm_campaign=check-${id}&utm_content=ad1&gclid=test-${id}&newclid=abc${id}`);
+};
+refresh();
+</script>
+</body>
+</html>
