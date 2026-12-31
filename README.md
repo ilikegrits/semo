@@ -75,3 +75,9 @@ Send KPIs from your server, never from browser code. In the page, `await sem.get
       -d '{"name":"invoice_paid","id":"INV-1001","value":250,"currency":"USD","semo_bid":"b_..."}'
 
 Sending the same name and id again updates that record.
+
+## Billing (Stripe)
+
+Variables: `STRIPE_SECRET_KEY`, `STRIPE_PRICE_ID` (a $99 monthly price), `STRIPE_WEBHOOK_SECRET`.
+Webhook endpoint: `https://semoptimizer.com/stripe/webhook`, events `customer.subscription.created`, `updated`, `deleted`.
+Turn on the Stripe customer portal. Set `BILLING_REQUIRED=true` to stop collecting for unpaid websites.

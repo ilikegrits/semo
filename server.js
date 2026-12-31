@@ -1,5 +1,7 @@
 import http from 'node:http';
 import geoip from 'geoip-lite';
+import { app } from './app.js';
+import { webhook } from './billing.js';
 import { readFile } from 'node:fs/promises';
 import { randomUUID, createHash, timingSafeEqual } from 'node:crypto';
 
@@ -39,7 +41,8 @@ async function policyFor(host) {
     policyLoaded = Date.now();
   }
   const site = sites.get(host);
-  if (!site || site.enforced === 'suspended') return null; // not set up, or suspended
+  if (!site || site.enforced === 'suspended' || site.consent_level === 'paused') return null; // not set up, or suspended
+  if (process.env.BILLING_REQUIRED === 'true' && !site.billing_exempt && !['active', 'trialing', 'past_due'].includes(site.billing_status)) return null;
   const version = site.policy_version || BASELINE;
   return { level: site.enforced || site.consent_level, version, rules: policies.get(version) };
 }
@@ -74,7 +77,8 @@ async function collect(body, headers, geo) {
   const policy = await policyFor(host(body.url));
   if (!policy) return { stored: false };
   const region = regionOf(geo), { level, version, rules } = policy;
-  const rule = level === 'medium' ? rules.medium[region] || rules.medium.us : rules[level];
+  const rule = level === 'medium' ? rules.medium[region] || rules.medium.us
+    : rules.medium[level] || rules[level] || { analytics: true, ads: false, gpc: ['analytics', 'ads'], days: 180 }; // last: minimal
   const gpc = headers['sec-gpc'] === '1' || body.gpc === true;
   const allow = k => !(gpc && rule.gpc.includes(k)) && (typeof body.consent?.[k] === 'boolean' ? body.consent[k] : rule[k]);
   const consent = { analytics: allow('analytics'), ads: allow('ads'), gpc };
@@ -183,6 +187,11 @@ http.createServer(async (req, res) => {
       ]);
       return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ sessions, stats, unknown }));
     }
+    if (req.method === 'POST' && path === '/stripe/webhook') return await webhook(req, res, { db, reload: () => policyLoaded = 0 });
+    if (req.method === 'GET' && path === '/docs') return await file(res, 'public/docs.html', 'text/html; charset=utf-8');
+    if (path.startsWith('/api/')) return await app(req, res, { db, readBody, reload: () => policyLoaded = 0 });
+    if (req.method === 'GET' && path === '/app') return await file(res, 'public/app.html', 'text/html; charset=utf-8');
+    if (req.method === 'GET' && path === '/app/analytics') return await file(res, 'public/analytics.html', 'text/html; charset=utf-8');
     if (req.method === 'POST' && path === '/v1/events') { // server-to-server KPI events
       const key = (req.headers.authorization || '').replace(/^Bearer /, '');
       const site = key && (await db(`sites?kpi_key_hash=eq.${sha(key).toString('hex')}`))[0];
@@ -208,10 +217,13 @@ http.createServer(async (req, res) => {
     }
     if (req.method === 'POST' && path === '/_semo/collect') {
       const origin = req.headers.origin;
-      if (!ALLOWED_ORIGINS.split(',').includes(origin)) return res.writeHead(403).end();
+      const from = host(origin);
+      await policyFor(from); // loads the site list
+      if (!sites.has(from) && !ALLOWED_ORIGINS.split(',').includes(origin)) return res.writeHead(403).end();
       let text = '';
       for await (const chunk of req) { text += chunk; if (text.length > 8000) return res.writeHead(413).end(); }
       const body = JSON.parse(text);
+      if (host(body.url) !== from) return res.writeHead(400).end();
       // A client's proxy hides the visitor's location, so there only the headers it forwards count.
       const ownSite = host(origin) === host(`https://${req.headers.host}`);
       const geo = body.proxy && !ownSite ? { 'cf-ipcountry': req.headers['x-semo-country'], 'cf-region-code': req.headers['x-semo-region'], 'x-real-ip': req.headers['x-semo-ip'] } : req.headers;

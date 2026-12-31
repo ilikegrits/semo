@@ -1,0 +1,118 @@
+// Customer accounts: Supabase Auth on the server, tokens in HttpOnly cookies.
+import { createHmac } from 'node:crypto';
+import { resolveTxt } from 'node:dns/promises';
+import { billingLink } from './billing.js';
+
+const { SUPABASE_URL, SUPABASE_SECRET_KEY: KEY } = process.env;
+const LEVELS = ['low', 'minimal', 'medium', 'eu', 'ca', 'us_ca', 'high', 'paused'];
+const fail = (message, status = 400) => { throw Object.assign(new Error(message), { status }); };
+
+async function auth(path, body, token, method = body ? 'POST' : 'GET') {
+  const headers = { apikey: KEY, 'content-type': 'application/json' };
+  if (token || KEY.startsWith('eyJ')) headers.authorization = `Bearer ${token || KEY}`;
+  const r = await fetch(`${SUPABASE_URL}/auth/v1/${path}`, { method, headers, body: body && JSON.stringify(body) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) fail(d.msg || d.error_description || d.message || 'Request failed', r.status);
+  return d;
+}
+
+const cookie = (req, n) => req.headers.cookie?.match(new RegExp('(?:^|; )' + n + '=([^;]*)'))?.[1];
+const session = (res, s) => res.setHeader('set-cookie', [['semo_auth', s?.access_token, 3600], ['semo_refresh', s?.refresh_token, 2592000]]
+  .map(([n, v, age]) => `${n}=${v || ''}; Path=/; Max-Age=${v ? age : 0}; HttpOnly; Secure; SameSite=Lax`));
+
+async function currentUser(req, res) {
+  const token = cookie(req, 'semo_auth'), refresh = cookie(req, 'semo_refresh');
+  if (token) { try { return await auth('user', null, token); } catch {} }
+  if (refresh) {
+    try { const s = await auth('token?grant_type=refresh_token', { refresh_token: refresh }); session(res, s); return s.user; } catch {}
+  }
+  fail('Please log in.', 401);
+}
+
+// Only someone who controls the domain's DNS can add it.
+const txtValue = (user, host) => 'semo-verify=' + createHmac('sha256', KEY).update(`${user.id}:${host}`).digest('hex').slice(0, 32);
+const cleanHost = v => {
+  const h = String(v || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/^www\./, '');
+  if (!/^([a-z0-9-]+\.)+[a-z]{2,}$/.test(h)) fail('Enter a domain such as example.com');
+  return h;
+};
+
+export async function app(req, res, { db, readBody, reload }) {
+  const url = new URL(req.url, 'http://x'), route = url.pathname.slice(5);
+  const send = data => res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(data));
+  let b = {};
+  if (req.method === 'POST') {
+    if (req.headers['x-semo'] !== '1') fail('Forbidden', 403); // blocks cross-site form posts
+    b = await readBody(req);
+  }
+  const password = () => String(b.password || '').length >= 10 ? b.password : fail('Use a password of at least 10 characters.');
+
+  if (req.method === 'POST') {
+    if (route === 'signup') { await auth('signup', { email: b.email, password: password(), data: { company: String(b.company || '').slice(0, 100) } }); return send({ message: 'Check your email to confirm your account, then log in.' }); }
+    if (route === 'login') { session(res, await auth('token?grant_type=password', { email: b.email, password: b.password })); return send({}); }
+    if (route === 'logout') { session(res, null); return send({}); }
+    if (route === 'forgot') { await auth('recover', { email: b.email }); return send({ message: 'If that account exists, a reset link is on its way.' }); }
+    if (route === 'password') { await auth('user', { password: password() }, String(b.token), 'PUT'); return send({ message: 'Password changed. You can log in now.' }); }
+  }
+
+  const user = await currentUser(req, res);
+  // Sites the user owns, plus those of accounts that added their confirmed email.
+  const mine = async () => {
+    const teams = user.email_confirmed_at ? await db(`members?email=eq.${encodeURIComponent(user.email)}`) : [];
+    const ids = [user.id, ...teams.map(t => t.owner_id)];
+    const sites = await db(`sites?owner_id=in.(${ids})&select=host,consent_level,enforced,owner_id,billing_status,billing_exempt,stripe_customer&order=host`);
+    return sites.map(s => ({ ...s, role: s.owner_id === user.id ? 'owner' : teams.find(t => t.owner_id === s.owner_id).role }));
+  };
+
+  if (req.method === 'GET' && route === 'me') {
+    const sites = await mine();
+    for (const s of sites) s.last_seen = (await db(`sessions?site=eq.${s.host}&select=last_seen&order=last_seen.desc&limit=1`))[0]?.last_seen;
+    const terms = (await db('terms?order=published_at.desc&limit=1'))[0];
+    const team = await db(`members?owner_id=eq.${user.id}&select=email,role&order=email`);
+    return send({ email: user.email, sites: sites.map(({ stripe_customer, owner_id, ...s }) => s), terms, team });
+  }
+  if (req.method === 'GET' && route === 'report') {
+    const sites = (await mine()).map(s => s.host);
+    if (!sites.length) fail('Add a website first.');
+    const site = sites.includes(url.searchParams.get('site')) ? url.searchParams.get('site') : sites[0];
+    const days = [1, 7, 30, 90].includes(+url.searchParams.get('days')) ? +url.searchParams.get('days') : 30;
+    return send({ sites, site, report: await db('rpc/site_report', 'POST', { p_site: site, p_days: days }) });
+  }
+  if (req.method !== 'POST') fail('Not found', 404);
+  if (route === 'invite' || route === 'remove') {
+    const email = String(b.member || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail('Enter a valid email address.');
+    if (route === 'remove') await db(`members?owner_id=eq.${user.id}&email=eq.${encodeURIComponent(email)}`, 'DELETE');
+    else {
+      if (!['admin', 'analyst', 'legal'].includes(b.role)) fail('Choose a role.');
+      await db('members?on_conflict=owner_id,email', 'POST', { owner_id: user.id, email, role: b.role }, 'resolution=merge-duplicates,return=representation');
+    }
+    return send({ message: route === 'remove' ? 'Removed.' : 'Added. Ask them to sign up at this address with that email.' });
+  }
+  const host = cleanHost(b.host);
+  if (route === 'verify') return send({ txt: txtValue(user, host) });
+  if (route === 'site') {
+    if (!LEVELS.includes(b.level)) fail('Choose a consent setting.');
+    if (!b.authority || !String(b.name || '').trim()) fail('Enter your name and confirm you can accept the terms.');
+    const records = await resolveTxt(host).catch(() => []);
+    if (!records.some(r => r.join('') === txtValue(user, host))) fail('The DNS TXT record was not found yet. DNS changes can take a while.');
+    await db('rpc/claim_site', 'POST', { p_owner: user.id, p_host: host, p_level: b.level, p_terms: b.terms, p_name: String(b.name).slice(0, 100), p_email: user.email });
+    reload();
+    return send({ message: `${host} added. Now install the tag.` });
+  }
+  const site = (await mine()).find(s => s.host === host) || fail('Not your website.', 403);
+  if (route === 'billing') {
+    if (site.role !== 'owner') fail('Only the account owner can manage billing.', 403);
+    return send({ url: await billingLink(site, user.email) });
+  }
+  if (!['owner', 'admin'].includes(site.role)) fail('Your role can view only.', 403);
+  if (route === 'level') {
+    if (!LEVELS.includes(b.level)) fail('Unknown setting.');
+    await db(`sites?host=eq.${host}`, 'PATCH', { consent_level: b.level });
+    await db('site_changes', 'POST', { host, consent_level: b.level, changed_by: user.email });
+    reload();
+    return send({ message: 'Saved. It applies within a minute.' });
+  }
+  if (route === 'key') return send({ key: await db('rpc/create_kpi_key', 'POST', { p_host: host }) });
+  fail('Not found', 404);
+}
