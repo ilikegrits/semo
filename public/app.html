@@ -78,8 +78,8 @@ async function show() {
       el('p', s.last_seen ? `Data is arriving. Last visit: ${new Date(s.last_seen).toLocaleString()}` : 'No data yet. Add the tag, visit your site, then reload this page.', box);
       el('p', 'Paste before </body> on every page, or in a Tag Manager Custom HTML tag:', box);
       el('pre', `<script src="${location.origin}/sem.js"><\/script>`, box);
-      el('p', `Billing: ${s.billing_exempt ? 'not required' : s.billing_status || 'not subscribed'} ($99 per month)`, box);
-      if (s.role === 'owner' && !s.billing_exempt) el('button', 'Subscribe or manage billing', box).onclick = () => run(async () => {
+      el('p', `Billing: ${s.billing_exempt ? 'not required' : s.billing_status || 'not subscribed'} ($99 per month${me.payments ? '' : ', payments not open yet'})`, box);
+      if (me.payments && s.role === 'owner' && !s.billing_exempt) el('button', 'Subscribe or manage billing', box).onclick = () => run(async () => {
         location.href = (await api('billing', { host: s.host })).url;
       });
       if (!['owner', 'admin'].includes(s.role)) continue;

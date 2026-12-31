@@ -53,7 +53,8 @@ async function load() {
   $('status').textContent = 'Loading…';
   try {
     const res = await fetch(`${location.pathname.startsWith('/app') ? '/api/report' : '/analytics/data'}?days=${$('days').value}&site=${encodeURIComponent($('site').value)}`);
-    if (!res.ok) throw new Error(res.status);
+    if (res.status === 401 && location.pathname.startsWith('/app')) return location.assign('/app');
+    if (!res.ok) throw new Error(await res.text() || res.status);
     const { sites, site, report: r } = await res.json();
     $('site').replaceChildren(...sites.map(s => new Option(s, s, false, s === site)));
     $('users').textContent = r.users;
