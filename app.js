@@ -69,7 +69,7 @@ export async function app(req, res, { db, readBody, reload }) {
     for (const s of sites) s.last_seen = (await db(`sessions?site=eq.${s.host}&select=last_seen&order=last_seen.desc&limit=1`))[0]?.last_seen;
     const terms = (await db('terms?order=published_at.desc&limit=1'))[0];
     const team = await db(`members?owner_id=eq.${user.id}&select=email,role&order=email`);
-    return send({ email: user.email, sites: sites.map(({ stripe_customer, owner_id, ...s }) => s), terms, team });
+    return send({ email: user.email, sites: sites.map(({ stripe_customer, owner_id, ...s }) => s), terms, team, payments: process.env.PAYMENTS_ENABLED === 'true' });
   }
   if (req.method === 'GET' && route === 'report') {
     const sites = (await mine()).map(s => s.host);
@@ -102,6 +102,7 @@ export async function app(req, res, { db, readBody, reload }) {
   }
   const site = (await mine()).find(s => s.host === host) || fail('Not your website.', 403);
   if (route === 'billing') {
+    if (process.env.PAYMENTS_ENABLED !== 'true') fail('Payments are not open yet.');
     if (site.role !== 'owner') fail('Only the account owner can manage billing.', 403);
     return send({ url: await billingLink(site, user.email) });
   }

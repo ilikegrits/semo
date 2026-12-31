@@ -168,7 +168,17 @@ async function saveKpi(host, b) {
   return { ok: true, matched: !!vid };
 }
 
-const file = async (res, name, type) => res.writeHead(200, { 'content-type': type }).end(await readFile(new URL(name, import.meta.url)));
+// Every HTML page gets the banner and navigation, and is hidden from search engines for now.
+const BANNER = `<style>body{padding-top:5rem!important}.semo-top{position:fixed;top:0;left:0;right:0;z-index:99;background:#ffb300;color:#000;text-align:center;padding:.4rem;font:600 14px system-ui}.semo-top a{color:#000;text-decoration:underline;border:0;margin:0 .5rem;font-weight:400}</style>
+<div class="semo-top">UNDER CONSTRUCTION<br><a href="/">Home</a><a href="/app">Log in / Sign up</a><a href="/app/analytics">Analytics</a><a href="/docs">Install guide</a></div>`;
+const file = async (res, name, type) => {
+  let body = await readFile(new URL(name, import.meta.url));
+  if (type.startsWith('text/html')) {
+    body = body.toString().replace(/<body[^>]*>/i, tag => tag + BANNER);
+    res.setHeader('x-robots-tag', 'noindex');
+  }
+  res.writeHead(200, { 'content-type': type }).end(body);
+};
 
 http.createServer(async (req, res) => {
   try {
