@@ -48,7 +48,7 @@ export async function app(req, res, { db, readBody, reload }) {
   const password = () => String(b.password || '').length >= 10 ? b.password : fail('Use a password of at least 10 characters.');
 
   if (req.method === 'POST') {
-    if (route === 'signup') { await auth('signup', { email: b.email, password: password(), data: { company: String(b.company || '').slice(0, 100) } }); return send({ message: 'Check your email to confirm your account, then log in.' }); }
+    if (route === 'signup') { await auth('signup', { email: b.email, password: password(), data: { company: String(b.company || '').slice(0, 100), monthly_visits: parseInt(b.visits) || null } }); return send({ message: 'Check your email to confirm your account, then log in.' }); }
     if (route === 'login') { session(res, await auth('token?grant_type=password', { email: b.email, password: b.password })); return send({}); }
     if (route === 'logout') { session(res, null); return send({}); }
     if (route === 'forgot') { await auth('recover', { email: b.email }); return send({ message: 'If that account exists, a reset link is on its way.' }); }
@@ -77,6 +77,21 @@ export async function app(req, res, { db, readBody, reload }) {
     const site = sites.includes(url.searchParams.get('site')) ? url.searchParams.get('site') : sites[0];
     const days = [1, 7, 30, 90].includes(+url.searchParams.get('days')) ? +url.searchParams.get('days') : 30;
     return send({ sites, site, report: await db('rpc/site_report', 'POST', { p_site: site, p_days: days }) });
+  }
+  if (req.method === 'GET' && (route === 'examples' || route === 'journeys')) {
+    const site = url.searchParams.get('site');
+    if (!(await mine()).some(s => s.host === site)) fail('Not your website.', 403);
+    const where = `site=eq.${encodeURIComponent(site)}`;
+    if (route === 'examples') return send({ sessions: await db(`sessions?${where}&select=semo_sid,last_seen,source,medium,params,landing_path,referrer_domain,events(dropped,region)&order=last_seen.desc&limit=50`) });
+    const since = new Date(Date.now() - 90 * 864e5).toISOString();
+    const [rows, visits] = await Promise.all([
+      db(`conversions?host=eq.${encodeURIComponent(site)}&occurred_at=gte.${since}&order=occurred_at.desc&limit=1000`),
+      db(`sessions?${where}&select=semo_vid,source,medium,campaign,started_at&order=started_at.desc&limit=1000`),
+    ]);
+    visits.reverse();
+    return send({ conversions: rows.map(c => ({ id: c.external_id, name: c.name, value: c.value, currency: c.currency, at: c.occurred_at,
+      touches: visits.filter(v => c.semo_vid && v.semo_vid === c.semo_vid && Date.parse(v.started_at) <= Date.parse(c.occurred_at))
+        .map(v => ({ source: v.source, medium: v.medium, campaign: v.campaign, at: v.started_at })) })) });
   }
   if (req.method !== 'POST') fail('Not found', 404);
   if (route === 'invite' || route === 'remove') {

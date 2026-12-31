@@ -169,8 +169,7 @@ async function saveKpi(host, b) {
 }
 
 // Every HTML page gets the banner and navigation, and is hidden from search engines for now.
-const BANNER = `<style>body{padding-top:5rem!important}.semo-top{position:fixed;top:0;left:0;right:0;z-index:99;background:#ffb300;color:#000;text-align:center;padding:.4rem;font:600 14px system-ui}.semo-top a{color:#000;text-decoration:underline;border:0;margin:0 .5rem;font-weight:400}</style>
-<div class="semo-top">UNDER CONSTRUCTION<br><a href="/">Home</a><a href="/app">Log in / Sign up</a><a href="/app/analytics">Analytics</a><a href="/docs">Install guide</a></div>`;
+const BANNER = `<div style="background:#ffb300;color:#000;text-align:center;padding:.3rem;font:600 14px system-ui">UNDER CONSTRUCTION</div>`;
 const file = async (res, name, type) => {
   let body = await readFile(new URL(name, import.meta.url));
   if (type.startsWith('text/html')) {
@@ -183,7 +182,7 @@ const file = async (res, name, type) => {
 http.createServer(async (req, res) => {
   try {
     const path = req.url.split('?')[0];
-    if (req.method === 'GET' && (path === '/' || path === '/index.html')) return await file(res, 'index.html', 'text/html; charset=utf-8');
+    if (req.method === 'GET' && ['/', '/index.html', '/app'].includes(path)) return await file(res, 'public/portal.html', 'text/html; charset=utf-8');
     if (req.method === 'GET' && (path === '/sem.js' || path === '/_semo/sem.js')) return await file(res, 'public/sem.js', 'text/javascript');
     if (req.method === 'GET' && (path === '/admin' || path === '/admin/data')) {
       if (!authorized(req, res)) return;
@@ -200,7 +199,7 @@ http.createServer(async (req, res) => {
     if (req.method === 'POST' && path === '/stripe/webhook') return await webhook(req, res, { db, reload: () => policyLoaded = 0 });
     if (req.method === 'GET' && path === '/docs') return await file(res, 'public/docs.html', 'text/html; charset=utf-8');
     if (path.startsWith('/api/')) return await app(req, res, { db, readBody, reload: () => policyLoaded = 0 });
-    if (req.method === 'GET' && path === '/app') return await file(res, 'public/app.html', 'text/html; charset=utf-8');
+    if (req.method === 'GET' && path === '/account') return await file(res, 'public/app.html', 'text/html; charset=utf-8');
     if (req.method === 'GET' && path === '/app/analytics') return await file(res, 'public/analytics.html', 'text/html; charset=utf-8');
     if (req.method === 'POST' && path === '/v1/events') { // server-to-server KPI events
       const key = (req.headers.authorization || '').replace(/^Bearer /, '');
