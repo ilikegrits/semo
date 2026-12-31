@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SEMOptimizer account</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 15px system-ui, sans-serif; margin: 2rem auto; padding: 0 1rem; max-width: 42rem; }
+  input, select, button { font: inherit; padding: .5rem; margin: .25rem 0; }
+  input:not([type=checkbox]), select { display: block; width: 100%; box-sizing: border-box; }
+  section { border: 1px solid #8884; border-radius: 8px; padding: 1rem; margin: 1rem 0; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #8882; padding: .75rem; }
+  #msg { font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>SEMOptimizer</h1>
+<p id="msg" role="status"></p>
+<section id="auth" hidden>
+  <h2>Log in or sign up</h2>
+  <input id="email" type="email" placeholder="Email" autocomplete="email">
+  <input id="password" type="password" placeholder="Password (10+ characters)" autocomplete="current-password">
+  <input id="company" placeholder="Company name (sign up only)">
+  <button data-do="login">Log in</button> <button data-do="signup">Sign up</button> <button data-do="forgot">Forgot password</button>
+</section>
+<section id="reset" hidden>
+  <h2>Choose a new password</h2>
+  <input id="newpass" type="password" autocomplete="new-password"><button data-do="password">Save password</button>
+</section>
+<div id="account" hidden>
+  <p><span id="who"></span> · <a href="/app/analytics">Analytics</a> · <a href="/docs">Install guide</a> · <button data-do="logout">Log out</button></p>
+  <div id="sites"></div>
+  <section>
+    <h2>Users</h2>
+    <p>People you add can see all websites you own. Admins can also change consent settings and keys.</p>
+    <div id="team"></div>
+    <input id="member" type="email" placeholder="Their email">
+    <select id="role" aria-label="Role"><option value="analyst">Analyst (view)</option><option value="legal">Legal reviewer (view)</option><option value="admin">Admin</option></select>
+    <button data-do="invite">Add user</button> <button data-do="remove">Remove user</button>
+  </section>
+  <section>
+    <h2>Add a website</h2>
+    <input id="host" placeholder="example.com">
+    <button data-do="verify">1. Get DNS record</button>
+    <pre id="txt" hidden></pre>
+    <label>Consent setting <select id="level"></select></label>
+    <pre id="terms"></pre>
+    <input id="name" placeholder="Your full name">
+    <label><input id="authority" type="checkbox"> I accept these terms and have authority to do so</label><br>
+    <button data-do="site">2. Verify and add website</button>
+  </section>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+const LEVELS = { low: 'Keep all data', minimal: 'Keep minimal data (no ad click IDs)', medium: 'Rules by visitor region',
+  eu: 'Europe rules for everyone', ca: 'Canada rules for everyone', us_ca: 'California rules for everyone', high: 'Opt-in only', paused: 'Pause data collection' };
+const options = (el, value) => el.replaceChildren(...Object.entries(LEVELS).map(([v, t]) => new Option(t, v, false, v === value)));
+const recovery = new URLSearchParams(location.hash.slice(1));
+let terms;
+async function api(route, body) {
+  const r = await fetch('/api/' + route, body && { method: 'POST', headers: { 'x-semo': '1' }, body: JSON.stringify(body) });
+  const text = await r.text();
+  if (!r.ok) throw Object.assign(new Error(text), { status: r.status });
+  return JSON.parse(text);
+}
+function el(tag, text, parent) { const e = document.createElement(tag); e.textContent = text; parent.append(e); return e; }
+async function show() {
+  if (recovery.get('type') === 'recovery') return void ($('reset').hidden = false);
+  try {
+    const me = await api('me');
+    terms = me.terms;
+    $('auth').hidden = true; $('account').hidden = false;
+    $('who').textContent = me.email; $('terms').textContent = terms.body;
+    $('sites').replaceChildren();
+    $('team').textContent = me.team.map(m => `${m.email} (${m.role})`).join(', ') || 'No other users yet.';
+    for (const s of me.sites) {
+      const box = el('section', '', $('sites'));
+      el('h2', s.host, box);
+      el('p', s.last_seen ? `Data is arriving. Last visit: ${new Date(s.last_seen).toLocaleString()}` : 'No data yet. Add the tag, visit your site, then reload this page.', box);
+      el('p', 'Paste before </body> on every page, or in a Tag Manager Custom HTML tag:', box);
+      el('pre', `<script src="${location.origin}/sem.js"><\/script>`, box);
+      el('p', `Billing: ${s.billing_exempt ? 'not required' : s.billing_status || 'not subscribed'} ($99 per month)`, box);
+      if (s.role === 'owner' && !s.billing_exempt) el('button', 'Subscribe or manage billing', box).onclick = () => run(async () => {
+        location.href = (await api('billing', { host: s.host })).url;
+      });
+      if (!['owner', 'admin'].includes(s.role)) continue;
+      const select = el('select', '', box);
+      options(select, s.consent_level);
+      select.setAttribute('aria-label', 'Consent setting for ' + s.host);
+      select.onchange = () => run(async () => (await api('level', { host: s.host, level: select.value })).message);
+      el('button', 'Create new KPI key', box).onclick = () => run(async () => {
+        if (!confirmKey.has(s.host)) { confirmKey.add(s.host); return 'A new key replaces the old one. Click again to continue.'; }
+        confirmKey.delete(s.host);
+        const { key } = await api('key', { host: s.host });
+        el('pre', `Copy now, it is shown once:\n${key}\n\nPOST ${location.origin}/v1/events\nAuthorization: Bearer <key>\n{"name":"invoice_paid","id":"INV-1","value":250,"semo_bid":"<from await sem.getRef()>"}`, box);
+        return 'Key created.';
+      });
+    }
+  } catch (e) {
+    if (e.status !== 401) $('msg').textContent = e.message;
+    $('auth').hidden = false; $('account').hidden = true;
+  }
+}
+const confirmKey = new Set();
+async function run(action) {
+  $('msg').textContent = 'Working…';
+  try { $('msg').textContent = await action() || ''; } catch (e) { $('msg').textContent = e.message; }
+}
+document.querySelectorAll('[data-do]').forEach(button => button.onclick = () => run(async () => {
+  const what = button.dataset.do;
+  const body = { email: $('email').value, password: what === 'password' ? $('newpass').value : $('password').value, company: $('company').value,
+    token: recovery.get('access_token'), host: $('host').value, level: $('level').value, name: $('name').value, authority: $('authority').checked, member: $('member').value, role: $('role').value, terms: terms?.version };
+  const d = await api(what, body);
+  if (what === 'verify') { $('txt').hidden = false; $('txt').textContent = `Add a TXT record to your domain's DNS (name: @):\n${d.txt}`; return; }
+  if (what === 'password') { history.replaceState(null, '', '/app'); recovery.delete('type'); $('reset').hidden = true; }
+  if (['login', 'logout', 'site', 'password', 'invite', 'remove'].includes(what)) await show();
+  return d.message;
+}));
+options($('level'), 'low');
+show();
+</script>
+</body>
+</html>

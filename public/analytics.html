@@ -18,6 +18,7 @@
 </head>
 <body>
 <h1>Analytics</h1>
+<p><a href="/app">My account</a></p>
 <p>
   <select id="site" aria-label="Site"></select>
   <select id="days" aria-label="Date range"><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option></select>
@@ -51,7 +52,7 @@ const change = (a, b) => `${a - b > 0 ? '+' : ''}${num(a - b)}${Number(b) ? ` ($
 async function load() {
   $('status').textContent = 'Loading…';
   try {
-    const res = await fetch(`/analytics/data?days=${$('days').value}&site=${encodeURIComponent($('site').value)}`);
+    const res = await fetch(`${location.pathname.startsWith('/app') ? '/api/report' : '/analytics/data'}?days=${$('days').value}&site=${encodeURIComponent($('site').value)}`);
     if (!res.ok) throw new Error(res.status);
     const { sites, site, report: r } = await res.json();
     $('site').replaceChildren(...sites.map(s => new Option(s, s, false, s === site)));
@@ -78,6 +79,7 @@ async function load() {
     $('status').textContent = '';
   } catch (e) { $('status').textContent = 'Could not load: ' + e.message; }
 }
+if (location.pathname.startsWith('/app')) $('test').hidden = true;
 $('site').onchange = $('days').onchange = load;
 $('test').onclick = async () => {
   const semo_bid = document.cookie.match(/(?:^|; )semo_bid=([^;]*)/)?.[1];

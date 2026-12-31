@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SEMOptimizer install guide</title>
+<style>:root{color-scheme:light dark}body{font:15px/1.5 system-ui,sans-serif;margin:2rem auto;padding:0 1rem;max-width:46rem}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#8882;padding:.75rem}</style>
+</head>
+<body>
+<h1>Install guide</h1>
+<p><a href="/app">My account</a></p>
+<h2>1. Add the tag</h2>
+<p>Add your website in your account first. Then put this before <code>&lt;/body&gt;</code> on every page:</p>
+<pre>&lt;script src="https://semoptimizer.com/sem.js"&gt;&lt;/script&gt;</pre>
+<p><b>Google Tag Manager:</b> create a Custom HTML tag with the same line, trigger it on All Pages, then publish. Use one method, not both.</p>
+<p>If your site has a Content Security Policy, allow <code>https://semoptimizer.com</code> in <code>script-src</code> and <code>connect-src</code>.</p>
+<h2>2. Connect your consent banner</h2>
+<p>Call this from your banner whenever the visitor chooses, and on later pages with the saved choice:</p>
+<pre>window.sem.consent({ analytics: true, ads: false });</pre>
+<p>To set a saved choice before the tag loads:</p>
+<pre>window.semConsent = { analytics: false, ads: false };</pre>
+<p>The browser’s Global Privacy Control signal is read automatically.</p>
+<h2>3. Tag your ads</h2>
+<p>Google Ads, Final URL suffix:</p>
+<pre>utm_source=google&amp;utm_medium=cpc&amp;utm_campaign={campaignid}&amp;campaignid={campaignid}&amp;adgroupid={adgroupid}&amp;creative={creative}&amp;keyword={keyword}&amp;matchtype={matchtype}&amp;device={device}&amp;network={network}</pre>
+<p>Microsoft Ads, Final URL suffix:</p>
+<pre>utm_source=bing&amp;utm_medium=cpc&amp;utm_campaign={CampaignId}&amp;campaignid={CampaignId}&amp;adgroupid={AdGroupId}&amp;creative={AdId}&amp;keyword={keyword}&amp;matchtype={MatchType}&amp;device={Device}&amp;network={Network}</pre>
+<p>Other platforms: add <code>utm_source</code>, <code>utm_medium=paid_social</code> or <code>cpc</code>, and <code>utm_campaign</code>.</p>
+<h2>4. Send KPIs (developers)</h2>
+<p><b>In the browser</b>, save the visitor ID with the lead or order, for example in a hidden form field:</p>
+<pre>const { semo_bid } = await window.sem.getRef();
+document.querySelector('[name=semo_bid]').value = semo_bid || '';</pre>
+<p>Store <code>semo_bid</code> in your CRM, ERP or invoice record.</p>
+<p><b>On your server</b>, send the KPI when it happens. Create the key in your account and never put it in browser code.</p>
+<pre>await fetch('https://semoptimizer.com/v1/events', {
+  method: 'POST',
+  headers: { Authorization: `Bearer ${process.env.SEMO_KEY}` },
+  body: JSON.stringify({ name: 'invoice_paid', id: order.number, value: order.total,
+    currency: 'USD', semo_bid: order.semo_bid })
+});</pre>
+<p>The same <code>name</code> and <code>id</code> updates the record. The reply’s <code>matched</code> field shows whether it was tied to a visitor.</p>
+<h2>5. Optional: longer-lasting cookies</h2>
+<p>Forward <code>/_semo/</code> on your site to us. For nginx:</p>
+<pre>location /_semo/ {
+  proxy_pass https://semoptimizer.com/_semo/;
+  proxy_ssl_server_name on;
+  proxy_set_header Host semoptimizer.com;
+  proxy_set_header Cookie "semo_srv_bid=$cookie_semo_srv_bid; semo_srv_sid=$cookie_semo_srv_sid";
+  proxy_set_header X-Semo-IP $remote_addr;
+}</pre>
+<h2>Check it works</h2>
+<p>Visit your site with <code>?utm_source=test&amp;utm_medium=cpc</code> added to the address, then reload your account page. It should say data is arriving.</p>
+</body>
+</html>
