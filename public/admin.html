@@ -12,6 +12,11 @@
   td { overflow-wrap: anywhere; }
   tr.mine { background: #2a72; }
   button, label { margin-right: 1rem; }
+  .cards { display: flex; gap: 1rem; flex-wrap: wrap; }
+  .card { border: 1px solid #8884; border-radius: 8px; padding: 1rem 2rem; }
+  .card b { display: block; font-size: 2rem; }
+  .bar { display: grid; grid-template-columns: 11rem 1fr 4rem; gap: .5rem; margin: .3rem 0; max-width: 46rem; overflow-wrap: anywhere; }
+  .bar i { background: #2a7; border-radius: 3px; min-width: 2px; }
 </style>
 </head>
 <body>
@@ -22,6 +27,11 @@
   <span id="status"></span>
 </p>
 <div class="wrap"><table id="events"></table></div>
+<h2>Summary</h2>
+<p><select id="days" aria-label="Date range"><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option></select></p>
+<div class="cards"><div class="card">Users<b id="users">0</b></div><div class="card">Sessions<b id="sessions">0</b></div></div>
+<h3>Sessions by channel</h3><div id="channels"></div>
+<h3>Sessions by source</h3><div id="sources"></div>
 <h2>Unrecognized parameters</h2>
 <div class="wrap"><table id="unknown"></table></div>
 <script>
@@ -35,22 +45,50 @@ function table(el, head, rows) { // textContent only: visitor data is untrusted
     if (row.mine) tr.className = 'mine';
     for (const value of row.cells || row) {
       const cell = tr.appendChild(document.createElement(i ? 'td' : 'th'));
-      cell.textContent = value ?? '';
+      if (value instanceof Node) cell.append(value); else cell.textContent = value ?? '';
       cell.style.whiteSpace = 'pre-line';
     }
   });
 }
+const open = new Set(); // keeps expanded rows open across refreshes
+function pages(x) {
+  const d = document.createElement('details'), s = document.createElement('summary'), list = document.createElement('div');
+  s.textContent = `${x.events.length} page view${x.events.length === 1 ? '' : 's'}`;
+  list.textContent = x.events.map(e => `${new Date(e.at).toLocaleTimeString()} ${e.path}`).join('\n');
+  d.open = open.has(x.semo_sid);
+  d.ontoggle = () => d.open ? open.add(x.semo_sid) : open.delete(x.semo_sid);
+  d.append(s, list);
+  return d;
+}
+function bars(el, rows) {
+  const max = Math.max(1, ...rows.map(r => r.sessions));
+  el.replaceChildren(...rows.map(r => {
+    const row = document.createElement('div'), name = document.createElement('span'), track = document.createElement('span'), fill = document.createElement('i'), n = document.createElement('span');
+    row.className = 'bar';
+    name.textContent = r.name; n.textContent = r.sessions;
+    fill.style.cssText = `display:block;height:1.1em;width:${100 * r.sessions / max}%`;
+    track.append(fill); row.append(name, track, n);
+    return row;
+  }));
+  if (!rows.length) el.textContent = 'No sessions in this period.';
+}
 async function refresh() {
   try {
-    const r = await fetch('/admin/data');
+    const r = await fetch('/admin/data?days=' + $('days').value);
     if (!r.ok) throw new Error(r.status);
     const d = await r.json(), mine = sid();
-    table($('events'), ['Time', 'Site and page', 'Source / medium', 'Stored parameters', 'Dropped', 'Consent', 'Region, policy'],
-      d.events.filter(e => !$('only').checked || e.semo_sid === mine).map(e => ({ mine: e.semo_sid === mine, cells: [
-        new Date(e.at).toLocaleTimeString(), `${e.sessions.site}${e.path}`,
-        `${e.sessions.source} / ${e.sessions.medium ?? ''}\n${e.sessions.campaign ?? ''}`, pairs(e.sessions.params),
-        e.dropped?.length ? `${e.dropped.join(', ')}\n(${e.consent.gpc ? 'opt-out signal' : 'no ad consent'})` : '',
-        pairs(e.consent), `${e.region}\n${e.preset_version}`] })));
+    table($('events'), ['Last seen', 'Site', 'Source / medium', 'Page views', 'Stored parameters', 'Dropped', 'Consent', 'Region, policy'],
+      d.sessions.filter(x => !$('only').checked || x.semo_sid === mine).map(x => {
+        const e = x.events[0] || {};
+        return { mine: x.semo_sid === mine, cells: [
+          new Date(x.last_seen).toLocaleString(), x.site, `${x.source} / ${x.medium ?? ''}\n${x.campaign ?? ''}`, pages(x), pairs(x.params),
+          e.dropped?.length ? `${e.dropped.join(', ')}\n(${e.consent.gpc ? 'opt-out signal' : 'no ad consent'})` : '',
+          pairs(e.consent), `${e.region ?? ''}\n${e.preset_version ?? ''}`] };
+      }));
+    $('users').textContent = d.stats.users;
+    $('sessions').textContent = d.stats.sessions;
+    bars($('channels'), d.stats.channels);
+    bars($('sources'), d.stats.sources);
     table($('unknown'), ['Seen', 'Site', 'Name', 'Held value'],
       d.unknown.map(u => [new Date(u.seen_at).toLocaleString(), u.site, u.name, u.value]));
     $('status').textContent = 'Updated ' + new Date().toLocaleTimeString();
