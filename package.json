@@ -1,1 +1,1 @@
-{"name":"semo","version":"0.1.0","private":true,"type":"module","scripts":{"start":"node server.js"},"engines":{"node":">=20"}}
+{"name":"semo","version":"0.1.0","private":true,"type":"module","scripts":{"start":"node server.js"},"dependencies":{"geoip-lite":"2.0.3"},"engines":{"node":">=20"}}

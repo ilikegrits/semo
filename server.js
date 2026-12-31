@@ -1,23 +1,30 @@
 import http from 'node:http';
+import geoip from 'geoip-lite';
 import { readFile } from 'node:fs/promises';
 import { randomUUID, createHash, timingSafeEqual } from 'node:crypto';
 
-const { SUPABASE_URL, SUPABASE_SECRET_KEY: KEY, PORT = 3000, DEFAULT_REGION = 'eu', ALLOWED_ORIGINS = '' } = process.env;
+const { SUPABASE_URL, SUPABASE_SECRET_KEY: KEY, PORT = 3000, DEFAULT_REGION = 'us', ALLOWED_ORIGINS = '' } = process.env;
 // Rules live in the policies table. A site stays on its version until it accepts a newer one.
 const BASELINE = '2026-12';
 const EU = 'AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE IS LI NO GB CH'.split(' ');
 
-function regionOf(h) { // Cloudflare location headers, if present
-  const c = h['cf-ipcountry'], r = h['cf-region-code'];
-  if (!c || c === 'XX') return DEFAULT_REGION;
-  if (EU.includes(c) || (c === 'CA' && (!r || r === 'QC'))) return 'eu';
+// Location: Cloudflare headers if a site happens to have them, else an IP lookup on this server.
+// The IP is used for this lookup only and is never stored.
+function regionOf(h) {
+  let c = h['cf-ipcountry'], r = h['cf-region-code'];
+  if (!c || c === 'XX') {
+    const found = geoip.lookup(h['x-real-ip'] || '');
+    c = found?.country; r = found?.region;
+  }
+  if (!c) return DEFAULT_REGION;
+  if (EU.includes(c) || (c === 'CA' && r === 'QC')) return 'eu';
   if (c === 'CA') return 'ca';
   if (c === 'US') return r === 'CA' ? 'us_ca' : 'us';
-  return 'eu';
+  return 'us';
 }
 
-async function db(path, method = 'GET', body) {
-  const headers = { apikey: KEY, 'content-type': 'application/json', prefer: 'return=representation' };
+async function db(path, method = 'GET', body, prefer = 'return=representation') {
+  const headers = { apikey: KEY, 'content-type': 'application/json', prefer };
   if (KEY.startsWith('eyJ')) headers.authorization = `Bearer ${KEY}`;
   const r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, { method, headers, body: body && JSON.stringify(body) });
   if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
@@ -67,7 +74,7 @@ async function collect(body, headers, geo) {
   const policy = await policyFor(host(body.url));
   if (!policy) return { stored: false };
   const region = regionOf(geo), { level, version, rules } = policy;
-  const rule = level === 'medium' ? rules.medium[region] || rules.medium.eu : rules[level];
+  const rule = level === 'medium' ? rules.medium[region] || rules.medium.us : rules[level];
   const gpc = headers['sec-gpc'] === '1' || body.gpc === true;
   const allow = k => !(gpc && rule.gpc.includes(k)) && (typeof body.consent?.[k] === 'boolean' ? body.consent[k] : rule[k]);
   const consent = { analytics: allow('analytics'), ads: allow('ads'), gpc };
@@ -130,6 +137,33 @@ function authorized(req, res) {
   res.writeHead(401, { 'www-authenticate': 'Basic realm="SEMOptimizer", charset="UTF-8"' }).end();
 }
 
+async function readBody(req) {
+  let text = '';
+  for await (const chunk of req) { text += chunk; if (text.length > 8000) throw Object.assign(new Error('too large'), { status: 413 }); }
+  try { return JSON.parse(text); } catch { throw Object.assign(new Error('invalid JSON'), { status: 400 }); }
+}
+const fail = message => { throw Object.assign(new Error(message), { status: 400 }); };
+
+async function saveKpi(host, b) {
+  if (!/^[\w .-]{1,64}$/.test(b?.name || '')) fail('name is required (letters, numbers, spaces, _ . -)');
+  const id = String(b.id ?? '').slice(0, 128);
+  if (!id || id.includes('@')) fail('id is required and must not be an email address');
+  const value = b.value == null ? null : Number(b.value);
+  if (value !== null && !Number.isFinite(value)) fail('value must be a number');
+  const when = b.occurred_at ? new Date(b.occurred_at) : new Date();
+  if (isNaN(when)) fail('occurred_at is not a date');
+  let vid = null;
+  if (/^b_[\w-]{36}$/.test(b.semo_bid)) {
+    const found = (await db(`id_aliases?semo_bid=eq.${b.semo_bid}`))[0]?.semo_vid;
+    // only match visitors this site has actually seen
+    if (found && (await db(`sessions?semo_vid=eq.${found}&site=eq.${encodeURIComponent(host)}&limit=1`)).length) vid = found;
+  }
+  const row = { host, name: b.name, external_id: id, value, currency: String(b.currency || 'USD').toUpperCase().slice(0, 3), occurred_at: when.toISOString() };
+  if (vid) row.semo_vid = vid;
+  await db('conversions?on_conflict=host,name,external_id', 'POST', row, 'resolution=merge-duplicates,return=representation');
+  return { ok: true, matched: !!vid };
+}
+
 const file = async (res, name, type) => res.writeHead(200, { 'content-type': type }).end(await readFile(new URL(name, import.meta.url)));
 
 http.createServer(async (req, res) => {
@@ -141,11 +175,36 @@ http.createServer(async (req, res) => {
       if (!authorized(req, res)) return;
       res.setHeader('cache-control', 'no-store');
       if (path === '/admin') return await file(res, 'public/admin.html', 'text/html; charset=utf-8');
-      const [events, unknown] = await Promise.all([
-        db('events?select=at,name,path,region,preset_version,consent,dropped,semo_sid,sessions(site,source,medium,campaign,referrer_domain,params)&order=at.desc&limit=50'),
+      const days = [1, 7, 30, 90].includes(+new URL(req.url, 'http://x').searchParams.get('days')) ? +new URL(req.url, 'http://x').searchParams.get('days') : 30;
+      const [sessions, stats, unknown] = await Promise.all([
+        db('sessions?select=semo_sid,last_seen,site,source,medium,campaign,params,events(at,path,consent,dropped,region,preset_version)&order=last_seen.desc&limit=50&events.order=at.desc'),
+        db('rpc/session_stats', 'POST', { p_days: days }),
         db('unknown_params?select=name,value,site,seen_at&order=seen_at.desc&limit=50'),
       ]);
-      return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ events, unknown }));
+      return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ sessions, stats, unknown }));
+    }
+    if (req.method === 'POST' && path === '/v1/events') { // server-to-server KPI events
+      const key = (req.headers.authorization || '').replace(/^Bearer /, '');
+      const site = key && (await db(`sites?kpi_key_hash=eq.${sha(key).toString('hex')}`))[0];
+      if (!site) return res.writeHead(401).end('unknown key');
+      const out = await saveKpi(site.host, await readBody(req));
+      return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(out));
+    }
+    if (path === '/analytics' || path === '/analytics/data' || path === '/analytics/test-kpi') {
+      if (!authorized(req, res)) return;
+      res.setHeader('cache-control', 'no-store');
+      if (path === '/analytics') return await file(res, 'public/analytics.html', 'text/html; charset=utf-8');
+      const json = data => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(data));
+      if (path === '/analytics/test-kpi') {
+        // the custom header blocks cross-site form posts
+        if (req.method !== 'POST' || req.headers['x-semo'] !== '1') return res.writeHead(403).end();
+        return json(await saveKpi('semoptimizer.com', await readBody(req)));
+      }
+      const q = new URL(req.url, 'http://x').searchParams;
+      const days = [1, 7, 30, 90].includes(+q.get('days')) ? +q.get('days') : 30;
+      const sites = (await db('sites?select=host&order=host')).map(x => x.host);
+      const site = sites.includes(q.get('site')) ? q.get('site') : sites[0];
+      return json({ sites, site, report: await db('rpc/site_report', 'POST', { p_site: site, p_days: days }) });
     }
     if (req.method === 'POST' && path === '/_semo/collect') {
       const origin = req.headers.origin;
@@ -155,7 +214,7 @@ http.createServer(async (req, res) => {
       const body = JSON.parse(text);
       // A client's proxy hides the visitor's location, so there only the headers it forwards count.
       const ownSite = host(origin) === host(`https://${req.headers.host}`);
-      const geo = body.proxy && !ownSite ? { 'cf-ipcountry': req.headers['x-semo-country'], 'cf-region-code': req.headers['x-semo-region'] } : req.headers;
+      const geo = body.proxy && !ownSite ? { 'cf-ipcountry': req.headers['x-semo-country'], 'cf-region-code': req.headers['x-semo-region'], 'x-real-ip': req.headers['x-semo-ip'] } : req.headers;
       const out = await collect(body, req.headers, geo);
       const head = { 'content-type': 'application/json', 'cache-control': 'no-store', 'access-control-allow-origin': origin };
       if (body.proxy) head['set-cookie'] = out.stored
@@ -164,7 +223,7 @@ http.createServer(async (req, res) => {
       return res.writeHead(200, head).end(JSON.stringify({ semo: 1, ...out }));
     }
     res.writeHead(404).end();
-  } catch (e) { console.error(e.message); res.writeHead(500).end(); }
+  } catch (e) { console.error(e.message); res.writeHead(e.status || 500).end(e.status ? e.message : ''); }
 }).listen(PORT, '0.0.0.0');
 
 // delete held unknown values after 30 days

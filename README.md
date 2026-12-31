@@ -36,8 +36,7 @@ semoptimizer.com needs no setup. A client site adds a proxy, for example in ngin
       proxy_ssl_server_name on;
       proxy_set_header Host semoptimizer.com;
       proxy_set_header Cookie "semo_srv_bid=$cookie_semo_srv_bid; semo_srv_sid=$cookie_semo_srv_sid";
-      proxy_set_header X-Semo-Country $http_cf_ipcountry;     # needs Cloudflare or another geo source
-      proxy_set_header X-Semo-Region $http_cf_region_code;
+      proxy_set_header X-Semo-IP $remote_addr;    # visitor IP, used only to find the region
     }
 
 The Cookie line stops the client's own cookies from reaching us. Without the location headers, visitors get
@@ -57,3 +56,22 @@ Run `supabase/terms.sql` once. From then on only sites in the `sites` table are 
 
 If a required change is not accepted by its deadline, after notice set `sites.enforced` to `medium`, `high` or
 `suspended` and write why in `enforced_reason`. The terms text is a draft until a lawyer approves it.
+
+## Visitor location
+
+Found on the server from the visitor's IP (geoip-lite, which includes GeoLite2 data created by MaxMind,
+https://www.maxmind.com). Cloudflare is not needed. Unknown locations are treated as `us`.
+The bundled data ages, so update the geoip-lite version regularly, for example at the monthly review.
+
+## Analytics page and KPI events
+
+`/analytics` (same password as `/admin`) shows one site's report. Run `supabase/stats.sql` and `supabase/analytics.sql` once.
+
+Create a site's secret key in the Supabase SQL Editor (shown once): `select create_kpi_key('example.com');`
+
+Send KPIs from your server, never from browser code. In the page, `await sem.getRef()` gives `semo_bid`; save it on the order.
+
+    curl -X POST https://semoptimizer.com/v1/events -H "Authorization: Bearer YOUR_KEY" \
+      -d '{"name":"invoice_paid","id":"INV-1001","value":250,"currency":"USD","semo_bid":"b_..."}'
+
+Sending the same name and id again updates that record.
