@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>SEMOptimizer</title>
+<style>
+:root{--p:#4f46e5;--line:#8883;color-scheme:light dark}
+body{margin:0;font:15px/1.5 system-ui,sans-serif}
+header{display:flex;justify-content:space-between;align-items:center;padding:.6rem 1.5rem;border-bottom:1px solid var(--line)}
+.wrap{display:flex;flex-wrap:wrap}nav{width:13rem;padding:1rem}
+nav a{display:block;padding:.5rem .75rem;border-radius:8px;color:inherit;text-decoration:none}nav a.on{background:var(--p);color:#fff}
+main{flex:1;min-width:18rem;padding:1.5rem 2rem;max-width:64rem;overflow-x:auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(13rem,1fr));gap:1rem}
+.card,details{border:1px solid var(--line);border-radius:12px;padding:1rem 1.25rem;margin:.5rem 0}
+.card b.big{display:block;font-size:1.8rem;color:var(--p)}
+button,.btn,input,select{font:inherit;padding:.5rem .9rem;border-radius:8px;border:1px solid var(--line)}
+button,.btn{background:var(--p);color:#fff;cursor:pointer;text-decoration:none}
+input,select{display:inline-block;margin:.25rem 0}
+table{border-collapse:collapse;width:100%;margin:.5rem 0 1.5rem}th,td{text-align:left;padding:.45rem .6rem;border-bottom:1px solid var(--line)}
+.no{text-decoration:line-through;background:#f59e0b44}
+.shot{height:9rem;border-radius:12px;background:linear-gradient(135deg,#4f46e5,#06b6d4);color:#fff;display:grid;place-items:center}
+</style></head>
+<body>
+<header><strong>SEMOptimizer</strong><span id="top"></span></header>
+<div class="wrap"><nav id="menu"></nav><main id="page"></main></div>
+<script>
+if (location.hash.includes('type=recovery')) location.replace('/account' + location.hash);
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const table = (head, rows) => rows.length ? `<table><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table>` : '<p>No data yet.</p>';
+const cards = list => `<div class="grid">${list.map(([t, d]) => `<div class="card"><h3>${t}</h3><p>${d}</p></div>`).join('')}</div>`;
+const stat = (t, v) => `<div class="card">${t}<b class="big">${esc(v)}</b></div>`;
+let me, site, timer;
+async function api(route, body) {
+  const r = await fetch('/api/' + route, body && { method: 'POST', headers: { 'x-semo': '1' }, body: JSON.stringify(body) });
+  const t = await r.text();
+  if (!r.ok) throw new Error(t);
+  return JSON.parse(t);
+}
+const FEATURES = [['Analytics', 'Users, visits and marketing channels, including AI tools and maps.'], ['KPIs', 'Leads and revenue by channel, campaign and source.'],
+  ['Data export', 'Download KPI records and check them against your own systems.'], ['Multi-touch', 'Five ways to share credit across the visits before a sale.'],
+  ['Consent', 'See what is collected and choose the rules that apply.'], ['Validation', 'Watch your visits arrive and confirm tracking works.']];
+const publicPages = {
+  Home: () => `<h1>Know which marketing actually pays</h1><p>SEMOptimizer connects every visit to the leads and revenue it produces, with privacy controls built in.</p>
+    <p><a class="btn" href="#Create Account">Create a free account</a></p>
+    ${cards([['Set up in minutes', 'One line of code, or one Tag Manager tag.'], ['See real results', 'Revenue by channel, not just clicks.'], ['Stay in control', 'Consent settings you can understand.'], ['Simple pricing', 'Start free. Paid plans from $99 per month per website.']])}`,
+  Optimizer: () => `<h1>What the Optimizer does</h1><div class="grid">${FEATURES.map(([t, d]) => `<div class="card"><div class="shot">${t} preview</div><h3>${t}</h3><p>${d}</p></div>`).join('')}</div><p>Video walkthrough coming soon.</p>`,
+  Pricing: () => `<h1>Pricing</h1><p>Per website. Draft limits; payments are not open yet.</p>${table(['', 'Free', 'Medium', 'Deluxe'], [['Price per month', '$0', '$99', '$250'], ['Monthly visits', 'Up to 5,000', 'Up to 100,000', 'Up to 1,000,000'], ['Analytics and KPIs', 'Yes', 'Yes', 'Yes'], ['Multi-touch', 'Last touch', 'All models', 'All models'], ['Data export', '—', 'Yes', 'Yes']])}`,
+  Setup: () => `<h1>Get started</h1>${['Create your account and confirm your email.', 'Add your website and prove ownership with a DNS record.', 'Choose your consent setting.', 'Paste the tag on your site or add it in Tag Manager.', 'Tag your ad links.', 'Ask your developer to send KPIs.'].map((t, i) => `<div class="card"><b>Step ${i + 1}.</b> ${t}</div>`).join('')}<p><a href="/docs">Full instructions</a></p>`,
+  'Create Account': () => `<h1>Create your account</h1><form id="signup"><input name="email" type="email" placeholder="Email" required><br><input name="password" type="password" minlength="10" placeholder="Password (10+ characters)" required><br><input name="company" placeholder="Company name" required><br><input name="visits" type="number" min="0" placeholder="Monthly visits (optional)"><br><button>Create account</button></form><p id="msg"></p>`,
+  Login: () => `<h1>Log in</h1><form id="login"><input name="email" type="email" placeholder="Email" required><br><input name="password" type="password" placeholder="Password" required><br><button>Log in</button></form><p id="msg"></p><p><a href="/account">Forgot password?</a></p>`,
+};
+const channel = x => { const m = (x.medium || '').toLowerCase(), s = (x.source || 'direct').toLowerCase();
+  return /cpc|ppc|paid|display/.test(m) ? 'Paid' : m === 'ai' || /chatgpt|openai|claude|perplexity|gemini|copilot/.test(s) ? 'AI' : /maps/.test(m + s) ? 'Maps' : /social/.test(m) ? 'Social' : /email/.test(m) ? 'Email' : m === 'organic' ? 'Organic' : m === 'referral' ? 'Referral' : s === 'direct' ? 'Direct' : 'Other'; };
+const MODELS = {
+  'Last touch': t => t.map((_, i) => +(i === t.length - 1)), 'First touch': t => t.map((_, i) => +!i), Linear: t => t.map(() => 1 / t.length),
+  'U-shaped': t => t.map((_, i) => t.length < 3 ? 1 / t.length : !i || i === t.length - 1 ? .4 : .2 / (t.length - 2)),
+  'Time decay': (t, at) => { const w = t.map(x => .5 ** ((at - Date.parse(x.at)) / 6048e5)), sum = w.reduce((a, b) => a + b, 0); return w.map(v => v / sum); },
+};
+function credit(list, model, key) { // count and revenue shared across each conversion's visits
+  const out = {};
+  for (const c of list) MODELS[model](c.touches, Date.parse(c.at)).forEach((w, i) => {
+    const k = key(c.touches[i]) || '(none)', row = out[k] ||= [0, 0];
+    row[0] += w; row[1] += w * (c.value || 0);
+  });
+  return Object.entries(out).sort((a, b) => b[1][1] - a[1][1] || b[1][0] - a[1][0]).map(([k, [n, v]]) => [k, +n.toFixed(2), +v.toFixed(2)]);
+}
+const q = () => `?days=90&site=${encodeURIComponent(site)}`;
+const RULES = { 'GDPR (EU)': ['eu', () => true, 'Nothing is stored until the visitor agrees.'], 'UK GDPR': ['eu', () => true, 'Nothing is stored until the visitor agrees.'],
+  'CCPA (California)': ['us_ca', a => a, 'Struck items are dropped when a visitor opts out.'], 'USA (most states)': ['medium', a => a, 'Struck items are dropped on opt-out. Visitors elsewhere get their own region’s rules.'] };
+const memberPages = {
+  Home: async () => publicPages.Home().replace(/<p><a class="btn".*?<\/p>/, '<p><a class="btn" href="/account">Websites, users and keys</a></p>'),
+  Analytics: async () => { const { report: r } = await api('report' + q());
+    return `<h1>Analytics</h1><p>Last 90 days</p><div class="grid">${stat('Users', r.users)}${stat('Visits', r.sessions)}${stat('Returning users', r.returning.users)}</div><h2>Channels</h2>${table(['Channel', 'Visits'], r.channels.map(c => [c.name, c.sessions]))}`; },
+  KPIs: async () => { const { conversions: c } = await api('journeys' + q()), t = c.filter(x => x.touches.length);
+    return `<h1>KPIs</h1><p>Last 90 days, last touch.</p><div class="grid">${stat('KPIs', c.length)}${stat('Revenue', c.reduce((a, x) => a + (x.value || 0), 0).toLocaleString())}${stat('Not matched to a visit', c.length - t.length)}</div>` +
+      [['Channel', channel], ['Campaign', x => x.campaign], ['Source', x => x.source]].map(([n, f]) => `<h2>By ${n.toLowerCase()}</h2>` + table([n, 'KPIs', 'Revenue'], credit(t, 'Last touch', f))).join(''); },
+  'Data Import/Export': async () => `<h1>Data export</h1><p>Download KPI records to compare with your own data.</p><label>From <input type="date" id="from"></label> <label>To <input type="date" id="to"></label> <input id="ids" placeholder="IDs, comma separated (optional)"> <button id="export">Download CSV</button><div class="card">Import, including revenue and Customer Life for CAC, is coming next.</div>`,
+  'Multi-Touch': async () => { const { conversions: c } = await api('journeys' + q()), t = c.filter(x => x.touches.length);
+    return `<h1>Multi-touch</h1><p>Credit by channel, last 90 days.</p><div class="grid">${stat('KPIs matched', t.length)}${stat('Visits in those journeys', t.reduce((a, x) => a + x.touches.length, 0))}${stat('Revenue', t.reduce((a, x) => a + (x.value || 0), 0).toLocaleString())}</div>` +
+      Object.keys(MODELS).map(m => `<h2>${m}</h2>${table(['Channel', 'KPIs', 'Revenue'], credit(t, m, channel))}`).join(''); },
+  'Consent Management': async () => { const { sessions } = await api('examples' + q());
+    const found = {}; for (const s of sessions) for (const [k, v] of Object.entries(s.params || {})) found[k] ||= v;
+    const s = sessions[0] || {}, ads = /clid|cid$|^_gl|gclsrc|epik|li_fat_id/;
+    const names = [...new Set(['gclid', 'fbclid', 'msclkid', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', ...Object.keys(found)])];
+    const rows = [['Browser ID (semo_bid)', 'b_1f3a…', false], ['Visit ID (semo_sid)', s.semo_sid?.slice(0, 10), false], ['Page', s.landing_path, false], ['Referring domain', s.referrer_domain, false], ['Region (from IP, IP not stored)', s.events?.[0]?.region, false], ...names.map(n => [n, found[n], ads.test(n)])];
+    setTimeout(() => document.querySelectorAll('[data-rule]').forEach(b => b.onclick = () => {
+      const [level, struck, note] = RULES[b.dataset.rule];
+      document.querySelectorAll('[data-ad]').forEach(tr => tr.className = struck(tr.dataset.ad === 'true') ? 'no' : '');
+      $('note').innerHTML = `${note} <button id="apply">Apply to ${esc(site)}</button>`;
+      $('apply').onclick = async () => { try { $('note').textContent = (await api('level', { host: site, level })).message; } catch (e) { $('note').textContent = e.message; } };
+    }));
+    return `<h1>Consent management</h1><p>${Object.keys(RULES).map(n => `<button data-rule="${n}">${n}</button>`).join(' ')} <button disabled>Custom (coming next)</button></p><p id="note">Choose a rule set to preview it. Have your legal team confirm the choice.</p>
+      <table><tr><th>Data</th><th>Example from your site</th></tr>${rows.map(([n, v, a]) => `<tr data-ad="${a}"><td>${esc(n)}</td><td>${esc(v || 'not seen yet')}</td></tr>`).join('')}</table>`; },
+  Docs: async () => { const html = await (await fetch('/docs')).text(), doc = new DOMParser().parseFromString(html, 'text/html');
+    return '<h1>Docs</h1>' + [...doc.querySelectorAll('h2')].map(h => { let out = '', n = h.nextElementSibling; for (; n && n.tagName !== 'H2' && n.tagName !== 'SCRIPT'; n = n.nextElementSibling) out += n.outerHTML; return `<details><summary>${h.innerHTML}</summary>${out}</details>`; }).join(''); },
+  Validate: async () => { const { sessions } = await api('examples' + q());
+    timer = setTimeout(render, 5000);
+    return `<h1>Validate</h1><p>Visit your site and the visit appears here within seconds. <b>Collected</b> shows what was stored. <b>Not collected</b> shows what consent rules removed.</p>` +
+      table(['Last seen', 'Source', 'Page', 'Collected', 'Not collected'], sessions.slice(0, 20).map(s => [new Date(s.last_seen).toLocaleString(), `${s.source} / ${s.medium ?? ''}`, s.landing_path, Object.entries(s.params || {}).map(p => p.join('=')).join(', '), (s.events?.[0]?.dropped || []).join(', ')])); },
+};
+async function render() {
+  clearTimeout(timer);
+  const pages = me ? memberPages : publicPages;
+  const name = decodeURIComponent(location.hash.slice(1)), key = pages[name] ? name : 'Home';
+  $('menu').innerHTML = Object.keys(pages).filter(p => p !== 'Login').map(p => `<a href="#${p}" class="${p === key ? 'on' : ''}">${p}</a>`).join('');
+  $('top').innerHTML = me ? `${me.sites.length > 1 ? `<select id="pick">${me.sites.map(s => `<option ${s.host === site ? 'selected' : ''}>${esc(s.host)}</option>`).join('')}</select>` : esc(site || '')} <button id="out">Log out</button>` : '<a class="btn" href="#Login">Log in</a>';
+  if (me) { $('out').onclick = async () => { await api('logout', {}); location.href = '/'; }; if ($('pick')) $('pick').onchange = e => { site = e.target.value; render(); }; }
+  try {
+    const needsSite = me && !['Home', 'Docs'].includes(key) && !site;
+    $('page').innerHTML = needsSite ? '<h1>Add your website first</h1><p><a class="btn" href="/account">Add a website</a></p>' : await pages[key]();
+  } catch (e) { $('page').textContent = e.message; }
+  for (const form of document.querySelectorAll('form')) form.onsubmit = async e => {
+    e.preventDefault();
+    try {
+      const d = await api(form.id, Object.fromEntries(new FormData(form)));
+      if (form.id === 'login') { location.hash = 'Home'; location.reload(); } else $('msg').textContent = d.message;
+    } catch (err) { $('msg').textContent = err.message; }
+  };
+  if ($('export')) $('export').onclick = async () => {
+    const { conversions } = await api('journeys' + q()), ids = $('ids').value.split(',').map(v => v.trim()).filter(Boolean);
+    const from = $('from').value, to = $('to').value;
+    const cell = v => `"${String(v ?? '').replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`; // no spreadsheet formulas
+    const rows = conversions.filter(c => (!ids.length || ids.includes(c.id)) && (!from || c.at.slice(0, 10) >= from) && (!to || c.at.slice(0, 10) <= to)).map(c => {
+      const t = c.touches.at(-1) || {}; return [c.id, c.name, c.value, c.currency, c.at, t.source, t.medium, t.campaign].map(cell).join(','); });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([['id,name,value,currency,time,source,medium,campaign', ...rows].join('\n')], { type: 'text/csv' }));
+    a.download = 'semo-kpis.csv'; a.click();
+  };
+}
+onhashchange = render;
+api('me').then(m => { me = m; site = m.sites[0]?.host; }).catch(() => {}).finally(render);
+</script>
+<script src="/sem.js"></script>
+</body></html>

@@ -111,7 +111,7 @@ document.querySelectorAll('[data-do]').forEach(button => button.onclick = () => 
     token: recovery.get('access_token'), host: $('host').value, level: $('level').value, name: $('name').value, authority: $('authority').checked, member: $('member').value, role: $('role').value, terms: terms?.version };
   const d = await api(what, body);
   if (what === 'verify') { $('txt').hidden = false; $('txt').textContent = `Add a TXT record to your domain's DNS (name: @):\n${d.txt}`; return; }
-  if (what === 'password') { history.replaceState(null, '', '/app'); recovery.delete('type'); $('reset').hidden = true; }
+  if (what === 'password') { history.replaceState(null, '', '/account'); recovery.delete('type'); $('reset').hidden = true; }
   if (['login', 'logout', 'site', 'password', 'invite', 'remove'].includes(what)) await show();
   return d.message;
 }));
