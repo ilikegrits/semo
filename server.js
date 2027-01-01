@@ -173,7 +173,10 @@ const BANNER = `<div style="background:#ffb300;color:#000;text-align:center;padd
 const file = async (res, name, type) => {
   let body = await readFile(new URL(name, import.meta.url));
   if (type.startsWith('text/html')) {
-    body = body.toString().replace(/<body[^>]*>/i, tag => tag + BANNER);
+    const logo = name.endsWith('portal.html') ? '' : '<a href="/"><img class="semo-logo" src="/logo.png" alt="SEMOptimizer"></a>';
+    body = body.toString()
+      .replace('</head>', '<link rel="icon" href="/favicon.png"><link rel="stylesheet" href="/theme.css"></head>')
+      .replace(/<body[^>]*>/i, tag => tag + BANNER + logo);
     res.setHeader('x-robots-tag', 'noindex');
   }
   res.writeHead(200, { 'content-type': type }).end(body);
@@ -196,6 +199,8 @@ http.createServer(async (req, res) => {
       ]);
       return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ sessions, stats, unknown }));
     }
+    const assets = { '/theme.css': 'text/css', '/logo.png': 'image/png', '/hero.png': 'image/png', '/favicon.png': 'image/png' };
+    if (req.method === 'GET' && Object.hasOwn(assets, path)) return await file(res, 'public' + path, assets[path]);
     if (req.method === 'POST' && path === '/stripe/webhook') return await webhook(req, res, { db, reload: () => policyLoaded = 0 });
     if (req.method === 'GET' && path === '/docs') return await file(res, 'public/docs.html', 'text/html; charset=utf-8');
     if (path.startsWith('/api/')) return await app(req, res, { db, readBody, reload: () => policyLoaded = 0 });
