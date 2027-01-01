@@ -44,7 +44,7 @@ async function policyFor(host) {
   if (!site || site.enforced === 'suspended' || site.consent_level === 'paused') return null; // not set up, or suspended
   if (process.env.BILLING_REQUIRED === 'true' && !site.billing_exempt && !['active', 'trialing', 'past_due'].includes(site.billing_status)) return null;
   const version = site.policy_version || BASELINE;
-  return { level: site.enforced || site.consent_level, version, rules: policies.get(version) };
+  return { excluded: site.excluded || [], level: site.enforced || site.consent_level, version, rules: policies.get(version) };
 }
 
 let registry = new Map(), loaded = 0;
@@ -95,7 +95,9 @@ async function collect(body, headers, geo) {
       unknown.push({ name: k, value: likely && consent.ads ? v : null, site });
     }
   }
-  let ref = host(body.ref); if (ref === site) ref = null;
+  // the site's custom profile: these are never stored
+  for (const k of policy.excluded) if (k in params) { delete params[k]; dropped.push(k); }
+  let ref = host(body.ref); if (ref === site || policy.excluded.includes('referrer')) ref = null;
   const found = classify(params, reg, ref);
 
   let bid = /^b_[\w-]{36}$/.test(body.semo_bid) ? body.semo_bid : null, key;

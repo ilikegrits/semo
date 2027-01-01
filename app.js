@@ -4,7 +4,7 @@ import { resolveTxt } from 'node:dns/promises';
 import { billingLink } from './billing.js';
 
 const { SUPABASE_URL, SUPABASE_SECRET_KEY: KEY } = process.env;
-const LEVELS = ['low', 'minimal', 'medium', 'eu', 'ca', 'us_ca', 'high', 'paused'];
+const LEVELS = ['low', 'minimal', 'medium', 'eu', 'ca', 'us_ca', 'us', 'high', 'paused'];
 const fail = (message, status = 400) => { throw Object.assign(new Error(message), { status }); };
 
 async function auth(path, body, token, method = body ? 'POST' : 'GET') {
@@ -123,6 +123,15 @@ export async function app(req, res, { db, readBody, reload }) {
       touches: visits.filter(v => c.semo_vid && v.semo_vid === c.semo_vid && Date.parse(v.started_at) <= Date.parse(c.occurred_at))
         .map(v => ({ source: v.source, medium: v.medium, campaign: v.campaign, at: v.started_at })) })) });
   }
+  if (req.method === 'GET' && route === 'consent') {
+    const site = (await mine()).find(s => s.host === url.searchParams.get('site')) || fail('Not your website.', 403);
+    const where = encodeURIComponent(site.host);
+    const row = (await db(`sites?host=eq.${where}&select=consent_level,enforced,excluded,profile_name,policy_version`))[0];
+    const [policy, fields, visits] = await Promise.all([
+      db(`policies?version=eq.${encodeURIComponent(row.policy_version)}`), db('parameters?active=is.true&select=name,category&order=category,name'),
+      db(`sessions?site=eq.${where}&select=params,landing_path,referrer_domain&order=last_seen.desc&limit=50`)]);
+    return send({ ...row, role: site.role, rules: policy[0].rules, fields, visits });
+  }
   if (req.method !== 'POST') fail('Not found', 404);
   if (route === 'invite' || route === 'remove') {
     const email = String(b.member || '').trim().toLowerCase();
@@ -158,6 +167,14 @@ export async function app(req, res, { db, readBody, reload }) {
     await db('site_changes', 'POST', { host, consent_level: b.level, changed_by: user.email });
     reload();
     return send({ message: 'Saved. It applies within a minute.' });
+  }
+  if (route === 'profile') {
+    const excluded = Array.isArray(b.excluded) ? b.excluded.filter(k => /^[\w-]{1,64}$/.test(k)).slice(0, 100) : fail('Nothing to save.');
+    const name = String(b.name || '').trim().slice(0, 60) || fail('Name the profile.');
+    await db(`sites?host=eq.${host}`, 'PATCH', { excluded, profile_name: name });
+    await db('site_changes', 'POST', { host, consent_level: `profile ${name}: excludes ${excluded.join(' ') || 'nothing'}`, changed_by: user.email });
+    reload();
+    return send({ message: `Saved “${name}”. It applies within a minute.` });
   }
   if (route === 'key') return send({ key: await db('rpc/create_kpi_key', 'POST', { p_host: host }) });
   fail('Not found', 404);
