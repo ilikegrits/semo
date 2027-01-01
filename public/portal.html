@@ -62,6 +62,7 @@ const publicPages = {
         table(['Channel', 'Source', 'KPIs'], group(v, k => k.channel + '|' + k.source).map(([g, l]) => [...g.split('|'), l.length])))).join('') || '<p>No KPIs yet.</p>'}
       <h2>Latest visits</h2>${table(['Time', 'Channel', 'Source', 'Page', 'Collected', 'Not collected'], d.visits.slice(0, 15).map(v => [new Date(v.at).toLocaleString(), v.channel, v.source, v.page, v.collected.join(', '), v.dropped.join(', ')]))}`;
   },
+  'Consent Management': () => consentPage(),
   Optimizer: () => `<h1>What the Optimizer does</h1><div class="grid">${FEATURES.map(([t, d]) => `<div class="card"><div class="shot">${t} preview</div><h3>${t}</h3><p>${d}</p></div>`).join('')}</div><p>Video walkthrough coming soon.</p>`,
   Pricing: () => `<h1>Pricing</h1><p>Per website. Draft limits; payments are not open yet.</p>${table(['', 'Free', 'Medium', 'Deluxe'], [['Price per month', '$0', '$99', '$250'], ['Monthly visits', 'Up to 5,000', 'Up to 100,000', 'Up to 1,000,000'], ['Analytics and KPIs', 'Yes', 'Yes', 'Yes'], ['Multi-touch', 'Last touch', 'All models', 'All models'], ['Data export', '—', 'Yes', 'Yes']])}`,
   Setup: () => `<h1>Get started</h1>${['Create your account and confirm your email.', 'Add your website and prove ownership with a DNS record.', 'Choose your consent setting.', 'Paste the tag on your site or add it in Tag Manager.', 'Tag your ad links.', 'Ask your developer to send KPIs.'].map((t, i) => `<div class="card"><b>Step ${i + 1}.</b> ${t}</div>`).join('')}<p><a href="/docs">Full instructions</a></p>`,
@@ -87,7 +88,7 @@ const q = () => `?days=90&site=${encodeURIComponent(site)}`;
 const GROUPS = { 'GDPR (EU)': 'eu', 'UK GDPR': 'eu', 'Canada': 'ca', 'Quebec': 'eu', 'California (CCPA)': 'us_ca', 'Other US states': 'us',
   'By visitor region': 'medium', 'Keep all data': 'low', 'Keep minimal data': 'minimal', 'Opt-in only': 'high', 'Pause collection': 'paused' };
 const SCENARIOS = { before: 'Before the visitor chooses', accept: 'Visitor accepts', reject: 'Visitor rejects', gpc: 'Browser opt-out signal (GPC)' };
-let view = { scenario: 'before', group: null };
+let view = { scenario: 'before', group: null, off: new Set() }; // off: fields unticked in the public preview
 // the same decision the server makes
 function allowed(rule, scenario, category) {
   const ok = k => !(scenario === 'gpc' && rule.gpc.includes(k)) && (scenario === 'accept' || (scenario !== 'reject' && rule[k]));
@@ -96,23 +97,25 @@ function allowed(rule, scenario, category) {
 const ruleFor = (rules, level) => level === 'paused' ? { analytics: false, ads: false, gpc: ['analytics', 'ads'] }
   : rules.medium[level] || rules[level] || { analytics: true, ads: false, gpc: ['analytics', 'ads'] };
 async function consentPage() {
-  const d = await api('consent?site=' + encodeURIComponent(site));
+  const pub = !me, name = pub ? 'semoptimizer.com' : site;
+  const d = await api(pub ? 'live-consent' : 'consent?site=' + encodeURIComponent(site));
+  if (pub) d.excluded = [...view.off];
   const current = d.enforced || d.consent_level, level = view.group ? GROUPS[view.group] : current;
   const cols = level === 'medium' ? [['EU, UK, Quebec', 'eu'], ['Canada', 'ca'], ['California', 'us_ca'], ['Other US', 'us']] : [[view.group || 'Your current setting', level]];
   const compare = [['GDPR / UK', 'eu'], ['Canada', 'ca'], ['California', 'us_ca'], ['Other US', 'us']].filter(c => !cols.some(x => x[1] === c[1]));
   const all = [...cols, ...compare];
-  const example = k => d.visits.map(v => k === 'page' ? v.landing_path : k === 'referrer' ? v.referrer_domain : v.params?.[k]).find(Boolean);
+  const example = k => pub ? d.seen[k] && `${d.seen[k][1]} (in ${d.seen[k][0]} of ${d.total} visits)` : d.visits.map(v => k === 'page' ? v.landing_path : k === 'referrer' ? v.referrer_domain : v.params?.[k]).find(Boolean);
   const items = [['semo_bid', 'Browser ID', 'analytics', 'b_1f3a…'], ['semo_sid', 'Visit ID', 'analytics', 's_9c2e…'], ['page', 'Page path', 'analytics'],
     ['region', 'Region (IP is not stored)', 'analytics', 'us'], ['referrer', 'Referring domain', 'analytics'], ...d.fields.map(f => [f.name, f.name, f.category])];
   const fixed = ['semo_bid', 'semo_sid', 'page', 'region'];
-  const canEdit = ['owner', 'admin'].includes(d.role);
+  const canEdit = ['owner', 'admin'].includes(d.role), canTick = canEdit || pub;
   const rows = items.map(([key, name, category, sample]) => {
     const off = d.excluded?.includes(key);
-    return `<tr><td><label>${fixed.includes(key) ? '' : `<input type="checkbox" data-field="${esc(key)}" ${off ? '' : 'checked'} ${canEdit ? '' : 'disabled'}> `}${esc(name)}</label></td><td>${esc(sample || example(key) || 'not seen yet')}</td>${
+    return `<tr><td><label>${fixed.includes(key) ? '' : `<input type="checkbox" data-field="${esc(key)}" ${off ? '' : 'checked'} ${canTick ? '' : 'disabled'}> `}${esc(name)}</label></td><td>${esc((pub ? '' : sample) || example(key) || (pub && sample) || 'not seen yet')}</td>${
       all.map(([, l]) => { const yes = !off && allowed(ruleFor(d.rules, l), view.scenario, category);
         return `<td class="${yes ? 'yes' : 'no'}">${yes ? 'Collected' : off ? 'Turned off' : 'Not collected'}</td>`; }).join('')}</tr>`;
   }).join('');
-  return `<h1>Consent management</h1><p>Current setting for ${esc(site)}: <b>${esc(Object.keys(GROUPS).find(g => GROUPS[g] === current) || current)}</b>${d.profile_name ? `, custom profile <b>${esc(d.profile_name)}</b>` : ''}</p>
+  return `<h1>Consent management</h1>${pub ? '<p>See how each law changes what is collected, using real visits to semoptimizer.com. Values are shortened for privacy. Untick a field to preview a custom profile; nothing here changes any settings.</p>' : ''}<p>Current setting for ${esc(name)}: <b>${esc(Object.keys(GROUPS).find(g => GROUPS[g] === current) || current)}</b>${d.profile_name ? `, custom profile <b>${esc(d.profile_name)}</b>` : ''}</p>
     <h2>1. Pick a rule set to preview</h2><p>${Object.keys(GROUPS).map(g => `<button class="${view.group === g ? 'sel' : 'alt'}" data-group="${g}">${g}</button>`).join(' ')}</p>
     <label>Visitor situation <select id="scenario">${Object.entries(SCENARIOS).map(([v, t]) => `<option value="${v}" ${v === view.scenario ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
     ${view.group && canEdit ? `<p><button id="apply">Use “${view.group}” for ${esc(site)}</button></p>` : ''}<p id="note">These are draft rules. Have your legal team confirm them.</p>
@@ -121,6 +124,7 @@ async function consentPage() {
 }
 function wireConsent() {
   const save = async (route, body) => { try { const r = await api(route, { host: site, ...body }); await render(); $('note').textContent = r.message; } catch (e) { $('note').textContent = e.message; } };
+  if (!me) document.querySelectorAll('[data-field]').forEach(c => c.onchange = () => { c.checked ? view.off.delete(c.dataset.field) : view.off.add(c.dataset.field); render(); });
   document.querySelectorAll('[data-group]').forEach(b => b.onclick = () => { view.group = b.dataset.group; render(); });
   $('scenario').onchange = e => { view.scenario = e.target.value; render(); };
   if ($('apply')) $('apply').onclick = () => save('level', { level: GROUPS[view.group] });
