@@ -37,6 +37,35 @@ const cleanHost = v => {
   return h;
 };
 
+// Public demo: our own site only, summarized. No IDs, no parameter values, no money amounts.
+const DEMO = 'semoptimizer.com';
+let demo, demoAt = 0;
+const label = v => String(v || 'direct').replace(/[^\w.\- ]/g, '').slice(0, 40) || 'other';
+function channel(x) {
+  const m = (x.medium || '').toLowerCase(), s = (x.source || 'direct').toLowerCase();
+  return /cpc|ppc|paid|display/.test(m) ? 'Paid' : m === 'ai' || /chatgpt|openai|claude|perplexity|gemini|copilot/.test(s) ? 'AI' : /maps/.test(m + s) ? 'Maps'
+    : /social/.test(m) ? 'Social' : /email/.test(m) ? 'Email' : m === 'organic' ? 'Organic' : m === 'referral' ? 'Referral' : s === 'direct' ? 'Direct' : 'Other';
+}
+async function liveData(db) {
+  if (demo && Date.now() - demoAt < 10000) return demo;
+  const since = new Date(Date.now() - 30 * 864e5).toISOString();
+  const [visits, kpis] = await Promise.all([
+    db(`sessions?site=eq.${DEMO}&started_at=gte.${since}&select=semo_vid,started_at,source,medium,landing_path,params,events(dropped)&order=started_at.desc&limit=1000`),
+    db(`conversions?host=eq.${DEMO}&occurred_at=gte.${since}&select=name,semo_vid,occurred_at&limit=1000`),
+  ]);
+  const visitors = new Map();
+  const list = visits.map(v => {
+    if (!visitors.has(v.semo_vid)) visitors.set(v.semo_vid, visitors.size);
+    return { u: visitors.get(v.semo_vid), at: v.started_at, channel: channel(v), source: label(v.source), page: String(v.landing_path || '/').slice(0, 60),
+      collected: Object.keys(v.params || {}), dropped: v.events?.[0]?.dropped || [] };
+  });
+  demoAt = Date.now();
+  return demo = { visits: list, kpis: kpis.map(k => {
+    const last = visits.find(v => k.semo_vid && v.semo_vid === k.semo_vid && Date.parse(v.started_at) <= Date.parse(k.occurred_at));
+    return { name: label(k.name), channel: last ? channel(last) : 'Not matched', source: last ? label(last.source) : '-' };
+  }) };
+}
+
 export async function app(req, res, { db, readBody, reload }) {
   const url = new URL(req.url, 'http://x'), route = url.pathname.slice(5);
   const send = data => res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(data));
@@ -55,6 +84,7 @@ export async function app(req, res, { db, readBody, reload }) {
     if (route === 'password') { await auth('user', { password: password() }, String(b.token), 'PUT'); return send({ message: 'Password changed. You can log in now.' }); }
   }
 
+  if (req.method === 'GET' && route === 'live') return send(await liveData(db));
   const user = await currentUser(req, res);
   // Sites the user owns, plus those of accounts that added their confirmed email.
   const mine = async () => {
