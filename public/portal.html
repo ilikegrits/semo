@@ -18,7 +18,7 @@ table{border-collapse:collapse;width:100%;margin:.5rem 0 1.5rem}th,td{text-align
 .shot{height:9rem;border-radius:12px;background:linear-gradient(135deg,#4f46e5,#06b6d4);color:#fff;display:grid;place-items:center}
 </style></head>
 <body>
-<header><strong>SEMOptimizer</strong><span id="top"></span></header>
+<header><a href="#Home"><img src="/logo.png" alt="SEMOptimizer"></a><span id="top"></span></header>
 <div class="wrap"><nav id="menu"></nav><main id="page"></main></div>
 <script>
 if (location.hash.includes('type=recovery')) location.replace('/account' + location.hash);
@@ -38,8 +38,8 @@ const FEATURES = [['Analytics', 'Users, visits and marketing channels, including
   ['Data export', 'Download KPI records and check them against your own systems.'], ['Multi-touch', 'Five ways to share credit across the visits before a sale.'],
   ['Consent', 'See what is collected and choose the rules that apply.'], ['Validation', 'Watch your visits arrive and confirm tracking works.']];
 const publicPages = {
-  Home: () => `<h1>Know which marketing actually pays</h1><p>SEMOptimizer connects every visit to the leads and revenue it produces, with privacy controls built in.</p>
-    <p><a class="btn" href="#Create Account">Create a free account</a></p>
+  Home: () => `<div class="hero"><div><h1>Know which marketing actually pays</h1><p>SEMOptimizer connects every visit to the leads and revenue it produces, with privacy controls built in.</p>
+    <p><a class="btn" href="#Create Account">Create a free account</a></p></div><div><img src="/hero.png" alt="SEM Optimizer logo"></div></div>
     ${cards([['Set up in minutes', 'One line of code, or one Tag Manager tag.'], ['See real results', 'Revenue by channel, not just clicks.'], ['Stay in control', 'Consent settings you can understand.'], ['Simple pricing', 'Start free. Paid plans from $99 per month per website.']])}`,
   Optimizer: () => `<h1>What the Optimizer does</h1><div class="grid">${FEATURES.map(([t, d]) => `<div class="card"><div class="shot">${t} preview</div><h3>${t}</h3><p>${d}</p></div>`).join('')}</div><p>Video walkthrough coming soon.</p>`,
   Pricing: () => `<h1>Pricing</h1><p>Per website. Draft limits; payments are not open yet.</p>${table(['', 'Free', 'Medium', 'Deluxe'], [['Price per month', '$0', '$99', '$250'], ['Monthly visits', 'Up to 5,000', 'Up to 100,000', 'Up to 1,000,000'], ['Analytics and KPIs', 'Yes', 'Yes', 'Yes'], ['Multi-touch', 'Last touch', 'All models', 'All models'], ['Data export', '—', 'Yes', 'Yes']])}`,

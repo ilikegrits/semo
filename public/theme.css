@@ -1,0 +1,25 @@
+/* SEMOptimizer colors: change them here */
+:root{--bg:#030B1B;--card:#0D1B30;--head:#fff;--text:#AAB8CA;--btn:#0065F5;--active:#00EAF0;--link:#00B6F2;--p:#0065F5;--line:#1c3252;color-scheme:dark}
+html,body{background:var(--bg);color:var(--text)}
+h1,h2,h3,summary,strong,b,th{color:var(--head)}
+h1{font-size:2rem;line-height:1.2}
+a{color:var(--link)}
+header{background:var(--bg);border-bottom:1px solid var(--line)}
+header img{height:38px;display:block}
+nav a{color:var(--text);border-left:3px solid transparent}
+nav a:hover{background:var(--card)}
+nav a.on{background:var(--card);color:var(--head);border-left-color:var(--active)}
+.card,details,section{background:var(--card);border:1px solid var(--line);border-radius:12px}
+.card b.big,.card b{color:var(--active)}
+button,.btn{background:var(--btn);color:#fff;border:1px solid var(--btn);border-radius:8px}
+a.btn{color:#fff}
+button:disabled{opacity:.45}
+input,select{background:var(--bg);color:var(--head);border:1px solid var(--line);border-radius:8px}
+th,td{border-bottom-color:var(--line)}
+pre{background:#061226;border:1px solid var(--line);border-radius:8px}
+.shot{background:linear-gradient(135deg,#0065F5,#00EAF0)}
+.bar i,span.bar{background:linear-gradient(90deg,#0065F5,#00EAF0)}
+.hero{display:flex;flex-wrap:wrap;align-items:center;gap:2rem;padding:1rem 0 2rem}
+.hero>div{flex:1;min-width:16rem}
+.hero img{width:min(100%,22rem);margin:auto;filter:drop-shadow(0 0 28px #0065f566)}
+.semo-logo{display:block;width:230px;max-width:70%;margin:1rem auto}
