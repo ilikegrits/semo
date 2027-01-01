@@ -84,8 +84,48 @@ function credit(list, model, key) { // count and revenue shared across each conv
   return Object.entries(out).sort((a, b) => b[1][1] - a[1][1] || b[1][0] - a[1][0]).map(([k, [n, v]]) => [k, +n.toFixed(2), +v.toFixed(2)]);
 }
 const q = () => `?days=90&site=${encodeURIComponent(site)}`;
-const RULES = { 'GDPR (EU)': ['eu', () => true, 'Nothing is stored until the visitor agrees.'], 'UK GDPR': ['eu', () => true, 'Nothing is stored until the visitor agrees.'],
-  'CCPA (California)': ['us_ca', a => a, 'Struck items are dropped when a visitor opts out.'], 'USA (most states)': ['medium', a => a, 'Struck items are dropped on opt-out. Visitors elsewhere get their own region’s rules.'] };
+const GROUPS = { 'GDPR (EU)': 'eu', 'UK GDPR': 'eu', 'Canada': 'ca', 'Quebec': 'eu', 'California (CCPA)': 'us_ca', 'Other US states': 'us',
+  'By visitor region': 'medium', 'Keep all data': 'low', 'Keep minimal data': 'minimal', 'Opt-in only': 'high', 'Pause collection': 'paused' };
+const SCENARIOS = { before: 'Before the visitor chooses', accept: 'Visitor accepts', reject: 'Visitor rejects', gpc: 'Browser opt-out signal (GPC)' };
+let view = { scenario: 'before', group: null };
+// the same decision the server makes
+function allowed(rule, scenario, category) {
+  const ok = k => !(scenario === 'gpc' && rule.gpc.includes(k)) && (scenario === 'accept' || (scenario !== 'reject' && rule[k]));
+  return ok('analytics') && (category !== 'ads' || ok('ads'));
+}
+const ruleFor = (rules, level) => level === 'paused' ? { analytics: false, ads: false, gpc: ['analytics', 'ads'] }
+  : rules.medium[level] || rules[level] || { analytics: true, ads: false, gpc: ['analytics', 'ads'] };
+async function consentPage() {
+  const d = await api('consent?site=' + encodeURIComponent(site));
+  const current = d.enforced || d.consent_level, level = view.group ? GROUPS[view.group] : current;
+  const cols = level === 'medium' ? [['EU, UK, Quebec', 'eu'], ['Canada', 'ca'], ['California', 'us_ca'], ['Other US', 'us']] : [[view.group || 'Your current setting', level]];
+  const compare = [['GDPR / UK', 'eu'], ['Canada', 'ca'], ['California', 'us_ca'], ['Other US', 'us']].filter(c => !cols.some(x => x[1] === c[1]));
+  const all = [...cols, ...compare];
+  const example = k => d.visits.map(v => k === 'page' ? v.landing_path : k === 'referrer' ? v.referrer_domain : v.params?.[k]).find(Boolean);
+  const items = [['semo_bid', 'Browser ID', 'analytics', 'b_1f3a…'], ['semo_sid', 'Visit ID', 'analytics', 's_9c2e…'], ['page', 'Page path', 'analytics'],
+    ['region', 'Region (IP is not stored)', 'analytics', 'us'], ['referrer', 'Referring domain', 'analytics'], ...d.fields.map(f => [f.name, f.name, f.category])];
+  const fixed = ['semo_bid', 'semo_sid', 'page', 'region'];
+  const canEdit = ['owner', 'admin'].includes(d.role);
+  const rows = items.map(([key, name, category, sample]) => {
+    const off = d.excluded?.includes(key);
+    return `<tr><td><label>${fixed.includes(key) ? '' : `<input type="checkbox" data-field="${esc(key)}" ${off ? '' : 'checked'} ${canEdit ? '' : 'disabled'}> `}${esc(name)}</label></td><td>${esc(sample || example(key) || 'not seen yet')}</td>${
+      all.map(([, l]) => { const yes = !off && allowed(ruleFor(d.rules, l), view.scenario, category);
+        return `<td class="${yes ? 'yes' : 'no'}">${yes ? 'Collected' : off ? 'Turned off' : 'Not collected'}</td>`; }).join('')}</tr>`;
+  }).join('');
+  return `<h1>Consent management</h1><p>Current setting for ${esc(site)}: <b>${esc(Object.keys(GROUPS).find(g => GROUPS[g] === current) || current)}</b>${d.profile_name ? `, custom profile <b>${esc(d.profile_name)}</b>` : ''}</p>
+    <h2>1. Pick a rule set to preview</h2><p>${Object.keys(GROUPS).map(g => `<button class="${view.group === g ? 'sel' : 'alt'}" data-group="${g}">${g}</button>`).join(' ')}</p>
+    <label>Visitor situation <select id="scenario">${Object.entries(SCENARIOS).map(([v, t]) => `<option value="${v}" ${v === view.scenario ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    ${view.group && canEdit ? `<p><button id="apply">Use “${view.group}” for ${esc(site)}</button></p>` : ''}<p id="note">These are draft rules. Have your legal team confirm them.</p>
+    <h2>2. What is collected</h2><table><tr><th>Data</th><th>Example</th>${all.map(([n], i) => `<th class="${i < cols.length ? 'pick' : ''}">${esc(n)}</th>`).join('')}</tr>${rows}</table>
+    ${canEdit ? `<h2>3. Custom profile</h2><p>Untick any field you never want stored, whatever the rule set, then name and save.</p><input id="pname" placeholder="Profile name" value="${esc(d.profile_name || '')}"> <button id="saveProfile">Save profile</button>` : ''}`;
+}
+function wireConsent() {
+  const save = async (route, body) => { try { const r = await api(route, { host: site, ...body }); await render(); $('note').textContent = r.message; } catch (e) { $('note').textContent = e.message; } };
+  document.querySelectorAll('[data-group]').forEach(b => b.onclick = () => { view.group = b.dataset.group; render(); });
+  $('scenario').onchange = e => { view.scenario = e.target.value; render(); };
+  if ($('apply')) $('apply').onclick = () => save('level', { level: GROUPS[view.group] });
+  if ($('saveProfile')) $('saveProfile').onclick = () => save('profile', { name: $('pname').value, excluded: [...document.querySelectorAll('[data-field]:not(:checked)')].map(c => c.dataset.field) });
+}
 const memberPages = {
   Home: async () => publicPages.Home().replace(/<p><a class="btn".*?<\/p>/, '<p><a class="btn" href="/account">Websites, users and keys</a></p>'),
   Analytics: async () => { const { report: r } = await api('report' + q());
@@ -97,19 +137,7 @@ const memberPages = {
   'Multi-Touch': async () => { const { conversions: c } = await api('journeys' + q()), t = c.filter(x => x.touches.length);
     return `<h1>Multi-touch</h1><p>Credit by channel, last 90 days.</p><div class="grid">${stat('KPIs matched', t.length)}${stat('Visits in those journeys', t.reduce((a, x) => a + x.touches.length, 0))}${stat('Revenue', t.reduce((a, x) => a + (x.value || 0), 0).toLocaleString())}</div>` +
       Object.keys(MODELS).map(m => `<h2>${m}</h2>${table(['Channel', 'KPIs', 'Revenue'], credit(t, m, channel))}`).join(''); },
-  'Consent Management': async () => { const { sessions } = await api('examples' + q());
-    const found = {}; for (const s of sessions) for (const [k, v] of Object.entries(s.params || {})) found[k] ||= v;
-    const s = sessions[0] || {}, ads = /clid|cid$|^_gl|gclsrc|epik|li_fat_id/;
-    const names = [...new Set(['gclid', 'fbclid', 'msclkid', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', ...Object.keys(found)])];
-    const rows = [['Browser ID (semo_bid)', 'b_1f3a…', false], ['Visit ID (semo_sid)', s.semo_sid?.slice(0, 10), false], ['Page', s.landing_path, false], ['Referring domain', s.referrer_domain, false], ['Region (from IP, IP not stored)', s.events?.[0]?.region, false], ...names.map(n => [n, found[n], ads.test(n)])];
-    setTimeout(() => document.querySelectorAll('[data-rule]').forEach(b => b.onclick = () => {
-      const [level, struck, note] = RULES[b.dataset.rule];
-      document.querySelectorAll('[data-ad]').forEach(tr => tr.className = struck(tr.dataset.ad === 'true') ? 'no' : '');
-      $('note').innerHTML = `${note} <button id="apply">Apply to ${esc(site)}</button>`;
-      $('apply').onclick = async () => { try { $('note').textContent = (await api('level', { host: site, level })).message; } catch (e) { $('note').textContent = e.message; } };
-    }));
-    return `<h1>Consent management</h1><p>${Object.keys(RULES).map(n => `<button data-rule="${n}">${n}</button>`).join(' ')} <button disabled>Custom (coming next)</button></p><p id="note">Choose a rule set to preview it. Have your legal team confirm the choice.</p>
-      <table><tr><th>Data</th><th>Example from your site</th></tr>${rows.map(([n, v, a]) => `<tr data-ad="${a}"><td>${esc(n)}</td><td>${esc(v || 'not seen yet')}</td></tr>`).join('')}</table>`; },
+  'Consent Management': consentPage,
   Docs: async () => { const html = await (await fetch('/docs')).text(), doc = new DOMParser().parseFromString(html, 'text/html');
     return '<h1>Docs</h1>' + [...doc.querySelectorAll('h2')].map(h => { let out = '', n = h.nextElementSibling; for (; n && n.tagName !== 'H2' && n.tagName !== 'SCRIPT'; n = n.nextElementSibling) out += n.outerHTML; return `<details><summary>${h.innerHTML}</summary>${out}</details>`; }).join(''); },
   Validate: async () => { const { sessions } = await api('examples' + q());
@@ -128,6 +156,7 @@ async function render() {
     const needsSite = me && !['Home', 'Docs'].includes(key) && !site;
     $('page').innerHTML = needsSite ? '<h1>Add your website first</h1><p><a class="btn" href="/account">Add a website</a></p>' : await pages[key]();
   } catch (e) { $('page').textContent = e.message; }
+  if ($('scenario')) wireConsent();
   for (const d of document.querySelectorAll('details[data-k]')) d.ontoggle = () => d.open ? opened.add(d.dataset.k) : opened.delete(d.dataset.k);
   for (const form of document.querySelectorAll('form')) form.onsubmit = async e => {
     e.preventDefault();

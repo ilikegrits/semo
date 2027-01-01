@@ -52,7 +52,7 @@
 <script>
 const $ = id => document.getElementById(id);
 const LEVELS = { low: 'Keep all data', minimal: 'Keep minimal data (no ad click IDs)', medium: 'Rules by visitor region',
-  eu: 'Europe rules for everyone', ca: 'Canada rules for everyone', us_ca: 'California rules for everyone', high: 'Opt-in only', paused: 'Pause data collection' };
+  eu: 'Europe rules for everyone', ca: 'Canada rules for everyone', us_ca: 'California rules for everyone', us: 'US state rules for everyone', high: 'Opt-in only', paused: 'Pause data collection' };
 const options = (el, value) => el.replaceChildren(...Object.entries(LEVELS).map(([v, t]) => new Option(t, v, false, v === value)));
 const recovery = new URLSearchParams(location.hash.slice(1));
 let terms;

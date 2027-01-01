@@ -45,3 +45,6 @@ summary{cursor:pointer}
   form input,form button{width:100%}
   button,.btn{min-height:44px}
 }
+td.yes{color:var(--active)}td.no{color:var(--text)}th.pick{color:var(--active)}
+button.alt{background:transparent;border-color:var(--line)}button.sel{outline:2px solid var(--active)}
+td label{white-space:nowrap}
