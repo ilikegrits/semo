@@ -28,6 +28,7 @@ const table = (head, rows) => rows.length ? `<table><tr>${head.map(h => `<th>${h
 const cards = list => `<div class="grid">${list.map(([t, d]) => `<div class="card"><h3>${t}</h3><p>${d}</p></div>`).join('')}</div>`;
 const stat = (t, v) => `<div class="card">${t}<b class="big">${esc(v)}</b></div>`;
 let me, site, timer;
+const opened = new Set(); // drill-downs stay open across refreshes
 async function api(route, body) {
   const r = await fetch('/api/' + route, body && { method: 'POST', headers: { 'x-semo': '1' }, body: JSON.stringify(body) });
   const t = await r.text();
@@ -39,8 +40,28 @@ const FEATURES = [['Analytics', 'Users, visits and marketing channels, including
   ['Consent', 'See what is collected and choose the rules that apply.'], ['Validation', 'Watch your visits arrive and confirm tracking works.']];
 const publicPages = {
   Home: () => `<div class="hero"><div><h1>Know which marketing actually pays</h1><p>SEMOptimizer connects every visit to the leads and revenue it produces, with privacy controls built in.</p>
-    <p><a class="btn" href="#Create Account">Create a free account</a></p></div><div><img src="/hero.png" alt="SEM Optimizer logo"></div></div>
+    <p><a class="btn" href="#Create Account">Create a free account</a></p></div></div>
     ${cards([['Set up in minutes', 'One line of code, or one Tag Manager tag.'], ['See real results', 'Revenue by channel, not just clicks.'], ['Stay in control', 'Consent settings you can understand.'], ['Simple pricing', 'Start free. Paid plans from $99 per month per website.']])}`,
+  'Live Data': async () => {
+    const d = await api('live');
+    timer = setTimeout(() => { if (decodeURIComponent(location.hash) === '#Live Data') render(); }, 15000);
+    const group = (list, f) => Object.entries(list.reduce((o, x) => ((o[f(x)] ||= []).push(x), o), {})).sort((a, b) => b[1].length - a[1].length);
+    const users = list => new Set(list.map(v => v.u)).size;
+    const bars = rows => { const max = Math.max(1, ...rows.map(r => r[1])); return rows.map(([n, v]) => `<div class="row"><span>${esc(n)}</span><span><span class="bar" style="width:${100 * v / max}%"></span></span><b>${v}</b></div>`).join('') || '<p>No data yet.</p>'; };
+    const drill = (key, title, body) => `<details data-k="${esc(key)}" ${opened.has(key) ? 'open' : ''}><summary>${esc(title)}</summary>${body}</details>`;
+    const days = [...Array(14)].map((_, i) => new Date(Date.now() - (13 - i) * 864e5).toDateString());
+    const daily = days.map(day => { const v = d.visits.filter(x => new Date(x.at).toDateString() === day); return [day.slice(4, 10), users(v), v.length]; });
+    const top = Math.max(1, ...daily.map(x => x[2]));
+    return `<h1>Live data</h1><p>Real traffic to semoptimizer.com over 30 days, updated every 15 seconds.</p>
+      <div class="grid">${stat('Users', users(d.visits))}${stat('Sessions', d.visits.length)}${stat('KPIs', d.kpis.length)}</div>
+      <h2>Users and sessions, last 14 days</h2><div class="card"><div class="cols">${daily.map(([n, u, s]) => `<div title="${n}: ${u} users, ${s} sessions"><i class="u" style="height:${100 * u / top}%"></i><i style="height:${100 * s / top}%"></i></div>`).join('')}</div><small>${daily[0][0]} to ${daily[13][0]}. Light: users. Blue: sessions.</small></div>
+      <h2>Sessions by channel</h2><div class="card">${bars(group(d.visits, v => v.channel).map(([n, v]) => [n, v.length]))}</div>
+      <h2>Drill into sources</h2>${group(d.visits, v => v.channel).map(([n, v]) => drill('c' + n, `${n}: ${v.length} sessions, ${users(v)} users`,
+        bars(group(v, x => x.source).map(([s, l]) => [s, l.length])) + table(['Page', 'Sessions'], group(v, x => x.page).slice(0, 10).map(([p, l]) => [p, l.length])))).join('')}
+      <h2>KPIs</h2>${group(d.kpis, k => k.name).map(([n, v]) => drill('k' + n, `${n}: ${v.length}`,
+        table(['Channel', 'Source', 'KPIs'], group(v, k => k.channel + '|' + k.source).map(([g, l]) => [...g.split('|'), l.length])))).join('') || '<p>No KPIs yet.</p>'}
+      <h2>Latest visits</h2>${table(['Time', 'Channel', 'Source', 'Page', 'Collected', 'Not collected'], d.visits.slice(0, 15).map(v => [new Date(v.at).toLocaleString(), v.channel, v.source, v.page, v.collected.join(', '), v.dropped.join(', ')]))}`;
+  },
   Optimizer: () => `<h1>What the Optimizer does</h1><div class="grid">${FEATURES.map(([t, d]) => `<div class="card"><div class="shot">${t} preview</div><h3>${t}</h3><p>${d}</p></div>`).join('')}</div><p>Video walkthrough coming soon.</p>`,
   Pricing: () => `<h1>Pricing</h1><p>Per website. Draft limits; payments are not open yet.</p>${table(['', 'Free', 'Medium', 'Deluxe'], [['Price per month', '$0', '$99', '$250'], ['Monthly visits', 'Up to 5,000', 'Up to 100,000', 'Up to 1,000,000'], ['Analytics and KPIs', 'Yes', 'Yes', 'Yes'], ['Multi-touch', 'Last touch', 'All models', 'All models'], ['Data export', '—', 'Yes', 'Yes']])}`,
   Setup: () => `<h1>Get started</h1>${['Create your account and confirm your email.', 'Add your website and prove ownership with a DNS record.', 'Choose your consent setting.', 'Paste the tag on your site or add it in Tag Manager.', 'Tag your ad links.', 'Ask your developer to send KPIs.'].map((t, i) => `<div class="card"><b>Step ${i + 1}.</b> ${t}</div>`).join('')}<p><a href="/docs">Full instructions</a></p>`,
@@ -107,6 +128,7 @@ async function render() {
     const needsSite = me && !['Home', 'Docs'].includes(key) && !site;
     $('page').innerHTML = needsSite ? '<h1>Add your website first</h1><p><a class="btn" href="/account">Add a website</a></p>' : await pages[key]();
   } catch (e) { $('page').textContent = e.message; }
+  for (const d of document.querySelectorAll('details[data-k]')) d.ontoggle = () => d.open ? opened.add(d.dataset.k) : opened.delete(d.dataset.k);
   for (const form of document.querySelectorAll('form')) form.onsubmit = async e => {
     e.preventDefault();
     try {
