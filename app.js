@@ -66,6 +66,24 @@ async function liveData(db) {
   }) };
 }
 
+// Public consent demo: how often each field appears on our own site. Values are masked.
+let seenDemo, seenAt = 0;
+async function consentDemo(db) {
+  if (seenDemo && Date.now() - seenAt < 30000) return seenDemo;
+  const row = (await db(`sites?host=eq.${DEMO}&select=consent_level,enforced,policy_version`))[0];
+  const [policy, fields, visits] = await Promise.all([
+    db(`policies?version=eq.${encodeURIComponent(row.policy_version)}`), db('parameters?active=is.true&select=name,category&order=category,name'),
+    db(`sessions?site=eq.${DEMO}&select=params,landing_path,referrer_domain&order=last_seen.desc&limit=200`)]);
+  const seen = {};
+  for (const v of visits) for (const [k, value] of Object.entries({ ...v.params, page: v.landing_path, referrer: v.referrer_domain })) {
+    if (!value) continue;
+    const item = seen[k] ||= [0, String(value).replace(/[^\w./-]/g, '').slice(0, 3) + '…'];
+    item[0]++;
+  }
+  seenAt = Date.now();
+  return seenDemo = { consent_level: row.consent_level, enforced: row.enforced, rules: policy[0].rules, fields, seen, total: visits.length, role: 'public' };
+}
+
 export async function app(req, res, { db, readBody, reload }) {
   const url = new URL(req.url, 'http://x'), route = url.pathname.slice(5);
   const send = data => res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(data));
@@ -85,6 +103,7 @@ export async function app(req, res, { db, readBody, reload }) {
   }
 
   if (req.method === 'GET' && route === 'live') return send(await liveData(db));
+  if (req.method === 'GET' && route === 'live-consent') return send(await consentDemo(db));
   const user = await currentUser(req, res);
   // Sites the user owns, plus those of accounts that added their confirmed email.
   const mine = async () => {
