@@ -22,6 +22,10 @@
     else { sent = false; set('semo_bid', '', 0); set('semo_sid', '', 0); }
   }).catch(() => {});
   window.sem = {
+    // Unverified browser KPI, e.g. sem.track('lead_form'). Send revenue from a server instead.
+    track: (name, { id } = {}) => queue.then(() => fetch(direct.replace(/collect$/, 'track'), { method: 'POST', keepalive: true,
+      body: JSON.stringify({ name, id: id || `web-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, url: location.origin,
+        semo_bid: get('semo_bid'), consent, gpc: navigator.globalPrivacyControl === true }) })).catch(() => {}),
     consent: c => { consent = { ...consent, ...c }; return send(); },
     getRef: () => queue.then(() => ({ semo_bid: get('semo_bid') || null, semo_sid: get('semo_sid') || null })),
   };
