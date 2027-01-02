@@ -150,7 +150,7 @@ async function readBody(req) {
 }
 const fail = message => { throw Object.assign(new Error(message), { status: 400 }); };
 
-async function saveKpi(host, b) {
+async function saveKpi(host, b, verified = true) {
   if (!/^[\w .-]{1,64}$/.test(b?.name || '')) fail('name is required (letters, numbers, spaces, _ . -)');
   const id = String(b.id ?? '').slice(0, 128);
   if (!id || id.includes('@')) fail('id is required and must not be an email address');
@@ -164,14 +164,27 @@ async function saveKpi(host, b) {
     // only match visitors this site has actually seen
     if (found && (await db(`sessions?semo_vid=eq.${found}&site=eq.${encodeURIComponent(host)}&limit=1`)).length) vid = found;
   }
-  const row = { host, name: b.name, external_id: id, value, currency: String(b.currency || 'USD').toUpperCase().slice(0, 3), occurred_at: when.toISOString() };
+  const row = { host, name: b.name, external_id: id, value, currency: String(b.currency || 'USD').toUpperCase().slice(0, 3), occurred_at: when.toISOString(), verified };
   if (vid) row.semo_vid = vid;
-  await db('conversions?on_conflict=host,name,external_id', 'POST', row, 'resolution=merge-duplicates,return=representation');
+  await db('conversions?on_conflict=host,name,external_id', 'POST', row, `resolution=${verified ? 'merge' : 'ignore'}-duplicates,return=representation`); // browser events never overwrite
   return { ok: true, matched: !!vid };
 }
 
 // Every HTML page gets the banner and navigation, and is hidden from search engines for now.
 const BANNER = `<div style="background:#ffb300;color:#000;text-align:center;padding:.3rem;font:600 14px system-ui">UNDER CONSTRUCTION</div>`;
+// Browser events are unverified: no money values, consent applied, limited per address.
+let tracked = new Map();
+setInterval(() => tracked = new Map(), 60000);
+async function track(b, headers) {
+  const policy = await policyFor(host(b.url));
+  if (!policy) return { stored: false };
+  const { level, rules } = policy, region = regionOf(headers);
+  const rule = level === 'medium' ? rules.medium[region] || rules.medium.us : rules.medium[level] || rules[level] || { analytics: true, gpc: ['analytics'] };
+  const gpc = headers['sec-gpc'] === '1' || b.gpc === true;
+  if ((gpc && rule.gpc.includes('analytics')) || !(b.consent?.analytics ?? rule.analytics)) return { stored: false };
+  return saveKpi(host(b.url), { name: b.name, id: b.id, semo_bid: b.semo_bid }, false);
+}
+
 const file = async (res, name, type) => {
   let body = await readFile(new URL(name, import.meta.url));
   if (type.startsWith('text/html')) {
@@ -230,6 +243,16 @@ http.createServer(async (req, res) => {
       const sites = (await db('sites?select=host&order=host')).map(x => x.host);
       const site = sites.includes(q.get('site')) ? q.get('site') : sites[0];
       return json({ sites, site, report: await db('rpc/site_report', 'POST', { p_site: site, p_days: days }) });
+    }
+    if (req.method === 'POST' && path === '/_semo/track') {
+      const origin = req.headers.origin, from = host(origin), ip = req.headers['x-real-ip'] || req.socket.remoteAddress;
+      await policyFor(from);
+      if (!sites.has(from) && !ALLOWED_ORIGINS.split(',').includes(origin)) return res.writeHead(403).end();
+      tracked.set(ip, (tracked.get(ip) || 0) + 1);
+      if (tracked.get(ip) > 10) return res.writeHead(429).end();
+      const body = await readBody(req);
+      if (host(body.url) !== from) return res.writeHead(400).end();
+      return res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': origin }).end(JSON.stringify(await track(body, req.headers)));
     }
     if (req.method === 'POST' && path === '/_semo/collect') {
       const origin = req.headers.origin;
