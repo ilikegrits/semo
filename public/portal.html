@@ -39,9 +39,12 @@ const FEATURES = [['Analytics', 'Users, visits and marketing channels, including
   ['Data export', 'Download KPI records and check them against your own systems.'], ['Multi-touch', 'Five ways to share credit across the visits before a sale.'],
   ['Consent', 'See what is collected and choose the rules that apply.'], ['Validation', 'Watch your visits arrive and confirm tracking works.']];
 const publicPages = {
-  Home: () => `<div class="hero"><div><h1>Know which marketing actually pays</h1><p>SEMOptimizer connects every visit to the leads and revenue it produces, with privacy controls built in.</p>
-    <p><a class="btn" href="#Create Account">Create a free account</a></p></div></div>
-    ${cards([['Set up in minutes', 'One line of code, or one Tag Manager tag.'], ['See real results', 'Revenue by channel, not just clicks.'], ['Stay in control', 'Consent settings you can understand.'], ['Simple pricing', 'Start free. Paid plans from $99 per month per website.']])}`,
+  Home: () => `<div class="hero"><div><h1>See which channels actually produce revenue.</h1><p>Not just clicks. Not just last-click. Real leads and sales, matched to the visits that created them, with consent control.</p>
+    <p><b>First-party tracking + multi-touch attribution + closed-loop KPIs in one platform.</b></p><p><a class="btn" href="#Create Account">Start free</a> <a href="#Setup">See how it works</a></p></div></div>
+    <h2>The problem</h2>${cards([['Last-click only', 'You miss the rest of the journey.'], ['Black boxes', 'Models you cannot explain to finance.'], ['Privacy trade-offs', 'Measurement should not cost you compliance.']])}
+    <h2>The solution</h2>${cards([['First-party data', 'Accurate visit and channel data.'], ['Five transparent models', 'Compare different views of credit.'], ['Closed-loop revenue', 'Leads and sales matched to the original visitor.'], ['Consent controls', 'Respect visitor choices and regional rules.'], ['Export', 'Check every number against your own systems.']])}
+    <h2>How it works</h2>${cards([['1. Tag', 'Add one lightweight tag.'], ['2. Connect', 'Connect your consent banner and send KPI events.'], ['3. See', 'Visits, paths and revenue by channel and campaign.']])}
+    <h2>Start measuring what actually drives revenue.</h2><p><a class="btn" href="#Create Account">Get started free</a></p>`,
   'Live Data': async () => {
     const d = await api('live');
     timer = setTimeout(() => { if (decodeURIComponent(location.hash) === '#Live Data') render(); }, 15000);
@@ -63,9 +66,10 @@ const publicPages = {
       <h2>Latest visits</h2>${table(['Time', 'Channel', 'Source', 'Page', 'Collected', 'Not collected'], d.visits.slice(0, 15).map(v => [new Date(v.at).toLocaleString(), v.channel, v.source, v.page, v.collected.join(', '), v.dropped.join(', ')]))}`;
   },
   'Consent Management': () => consentPage(),
-  Optimizer: () => `<h1>What the Optimizer does</h1><div class="grid">${FEATURES.map(([t, d]) => `<div class="card"><div class="shot">${t} preview</div><h3>${t}</h3><p>${d}</p></div>`).join('')}</div><p>Video walkthrough coming soon.</p>`,
-  Pricing: () => `<h1>Pricing</h1><p>Per website. Draft limits; payments are not open yet.</p>${table(['', 'Free', 'Medium', 'Deluxe'], [['Price per month', '$0', '$99', '$250'], ['Monthly visits', 'Up to 5,000', 'Up to 100,000', 'Up to 1,000,000'], ['Analytics and KPIs', 'Yes', 'Yes', 'Yes'], ['Multi-touch', 'Last touch', 'All models', 'All models'], ['Data export', '—', 'Yes', 'Yes']])}`,
-  Setup: () => `<h1>Get started</h1>${['Create your account and confirm your email.', 'Add your website and prove ownership with a DNS record.', 'Choose your consent setting.', 'Paste the tag on your site or add it in Tag Manager.', 'Tag your ad links.', 'Ask your developer to send KPIs.'].map((t, i) => `<div class="card"><b>Step ${i + 1}.</b> ${t}</div>`).join('')}<p><a href="/docs">Full instructions</a></p>`,
+  Optimizer: () => `<h1>Everything you need for trustworthy marketing measurement</h1>${cards([['Visit and channel analytics', 'Users, sessions and sources: organic, paid, referral, direct and AI tools.'], ['Multi-touch attribution', 'Five ways to share credit across the path to conversion.'], ['Closed-loop KPIs', 'Send leads, orders or revenue from your server and match them to visitors.'], ['Consent and privacy', 'Regional rules, custom profiles and Global Privacy Control.'], ['Export and validation', 'Reconcile KPI records with your CRM, ERP or analytics.'], ['Clean implementation', 'One script tag, UTM guidance, a simple server API and an optional cookie proxy.'], ['Media mix modeling', 'Upload spend history now. Channel contribution and budget planning are coming soon.']])}`,
+  'Why Us': () => `<h1>Built for marketers who need numbers they can stand behind</h1><p>Most tools either oversimplify with last-click or overcomplicate with opaque models. SEMOptimizer sits in the practical middle: transparent multi-touch attribution, revenue matching and respect for consent.</p><p>The best measurement is the kind you can explain to your CFO and your legal team, and still trust when you set budgets.</p>`,
+  Pricing: () => `<h1>Simple pricing that scales with your measurement needs</h1><p>Per website. Draft limits; payments are not open yet.</p>${table(['', 'Free', 'Core', 'Growth', 'Enterprise'], [['Per month', '$0', '$99', '$250', 'Contact Sales'], ['Monthly visits', '5,000', '100,000', '1,000,000', 'Custom'], ['Best for', 'Testing', 'Full attribution', 'Teams and volume', 'Multiple domains'], ['Attribution', 'Basic', 'All models', 'All models', 'All models'], ['KPI matching and export', '—', 'Yes', 'Yes', 'Yes'], ['Longer history and support', '—', '—', 'Planned', 'Planned']])}<p>All plans include first-party tracking, consent controls and export of your data.</p>`,
+  Setup: () => `<h1>Simple to install. Powerful once connected.</h1>${['Create your account, add your website and prove ownership with a DNS record.', 'Add the tag to your site, or use Google Tag Manager.', 'Connect your consent banner so tracking respects visitor choices.', 'Tag your ads with the recommended UTM parameters.', 'Send leads or revenue from your server with a secure key.', 'Optional: proxy cookies through your domain so visitors are remembered longer.'].map((t, i) => `<div class="card"><b>Step ${i + 1}.</b> ${t}</div>`).join('')}<p>Clear documentation, minimal code and no complex SDK. <a href="/docs">Full instructions</a></p>`,
   'Create Account': () => `<h1>Create your account</h1><form id="signup"><input name="email" type="email" placeholder="Email" required><br><input name="password" type="password" minlength="10" placeholder="Password (10+ characters)" required><br><input name="company" placeholder="Company name" required><br><input name="visits" type="number" min="0" placeholder="Monthly visits (optional)"><br><button>Create account</button></form><p id="msg"></p>`,
   Login: () => `<h1>Log in</h1><form id="login"><input name="email" type="email" placeholder="Email" required><br><input name="password" type="password" placeholder="Password" required><br><button>Log in</button></form><p id="msg"></p><p><a href="/account">Forgot password?</a></p>`,
 };
@@ -134,10 +138,20 @@ const memberPages = {
   Home: async () => publicPages.Home().replace(/<p><a class="btn".*?<\/p>/, '<p><a class="btn" href="/account">Websites, users and keys</a></p>'),
   Analytics: async () => { const { report: r } = await api('report' + q());
     return `<h1>Analytics</h1><p>Last 90 days</p><div class="grid">${stat('Users', r.users)}${stat('Visits', r.sessions)}${stat('Returning users', r.returning.users)}</div><h2>Channels</h2>${table(['Channel', 'Visits'], r.channels.map(c => [c.name, c.sessions]))}`; },
-  KPIs: async () => { const { conversions: c } = await api('journeys' + q()), t = c.filter(x => x.touches.length);
+  KPIs: async () => { const { conversions: c, spend } = await api('journeys' + q()), t = c.filter(x => x.touches.length);
+    const known = c.filter(x => x.life), fresh = known.filter(x => x.life === 'new').length, pct = known.length ? Math.round(100 * fresh / known.length) : 0;
+    const life = `<h2>New customers</h2><div class="grid">${stat('New', fresh)}${stat('Share of labeled KPIs', pct + '%')}${stat('Media spend, 90 days', spend.toLocaleString())}${stat('CAC (spend ÷ new)', fresh && spend ? (spend / fresh).toFixed(2) : '—')}</div><div class="card"><span class="bar" style="display:block;height:1rem;width:${pct}%"></span><small>${pct}% new, ${known.length ? 100 - pct : 0}% returning. Import customer_life to fill this in.</small></div>`;
     return `<h1>KPIs</h1><p>Last 90 days, last touch.</p><div class="grid">${stat('KPIs', c.length)}${stat('Revenue', c.reduce((a, x) => a + (x.value || 0), 0).toLocaleString())}${stat('Not matched to a visit', c.length - t.length)}</div>` +
-      [['Channel', channel], ['Campaign', x => x.campaign], ['Source', x => x.source]].map(([n, f]) => `<h2>By ${n.toLowerCase()}</h2>` + table([n, 'KPIs', 'Revenue'], credit(t, 'Last touch', f))).join(''); },
-  'Data Import/Export': async () => `<h1>Data export</h1><p>Download KPI records to compare with your own data.</p><label>From <input type="date" id="from"></label> <label>To <input type="date" id="to"></label> <input id="ids" placeholder="IDs, comma separated (optional)"> <button id="export">Download CSV</button><div class="card">Import, including revenue and Customer Life for CAC, is coming next.</div>`,
+      [['Channel', channel], ['Campaign', x => x.campaign], ['Source', x => x.source]].map(([n, f]) => `<h2>By ${n.toLowerCase()}</h2>` + table([n, 'KPIs', 'Revenue'], credit(t, 'Last touch', f))).join('') + life; },
+  'Data Import/Export': async () => `<h1>Data import and export</h1><h2>Export KPIs</h2><label>From <input type="date" id="from"></label> <label>To <input type="date" id="to"></label> <input id="ids" placeholder="IDs, comma separated (optional)"> <button id="export">Download CSV</button>
+    <h2>Import KPIs</h2><div class="card"><p>Columns: <code>id,name,value,currency,customer_life,time</code>. Only id and name are required. Matching records are updated; empty cells are left unchanged. Put <code>New</code> or <code>Returning</code> in customer_life.</p><input type="file" accept=".csv" data-import="import"></div>
+    <h2>Import media history</h2><div class="card"><p>Columns: <code>week,channel,spend,impressions,total_revenue</code>, one row per channel per week. total_revenue is your whole business revenue that week.</p><input type="file" accept=".csv" data-import="media"></div><p id="msg"></p>`,
+  'Media Mix': async () => { const { rows } = await api('media' + q());
+    const weeks = new Set(rows.map(r => r.week)).size, sales = new Set(rows.filter(r => r.revenue != null).map(r => r.week)).size;
+    const by = {}; for (const r of rows) { const c = by[r.channel] ||= [0, 0]; c[0] += 1; c[1] += Number(r.spend) || 0; }
+    const meter = (t, need) => `<div class="card">${t}<b class="big">${Math.min(sales, need)} / ${need}</b>weeks with spend and revenue</div>`;
+    return `<h1>Media mix modeling</h1><p>Data readiness. The model itself is coming soon.</p><div class="grid">${stat('Weeks uploaded', weeks)}${meter('Regional model', 104)}${meter('National model', 156)}</div>
+      ${table(['Channel', 'Weeks', 'Weeks missing', 'Total spend'], Object.entries(by).map(([c, [n, s]]) => [c, n, weeks - n, s.toLocaleString()]))}<p><a href="#Data Import/Export">Upload media history</a></p>`; },
   'Multi-Touch': async () => { const { conversions: c } = await api('journeys' + q()), t = c.filter(x => x.touches.length);
     return `<h1>Multi-touch</h1><p>Credit by channel, last 90 days.</p><div class="grid">${stat('KPIs matched', t.length)}${stat('Visits in those journeys', t.reduce((a, x) => a + x.touches.length, 0))}${stat('Revenue', t.reduce((a, x) => a + (x.value || 0), 0).toLocaleString())}</div>` +
       Object.keys(MODELS).map(m => `<h2>${m}</h2>${table(['Channel', 'KPIs', 'Revenue'], credit(t, m, channel))}`).join(''); },
@@ -149,6 +163,19 @@ const memberPages = {
     return `<h1>Validate</h1><p>Visit your site and the visit appears here within seconds. <b>Collected</b> shows what was stored. <b>Not collected</b> shows what consent rules removed.</p>` +
       table(['Last seen', 'Source', 'Page', 'Collected', 'Not collected'], sessions.slice(0, 20).map(s => [new Date(s.last_seen).toLocaleString(), `${s.source} / ${s.medium ?? ''}`, s.landing_path, Object.entries(s.params || {}).map(p => p.join('=')).join(', '), (s.events?.[0]?.dropped || []).join(', ')])); },
 };
+function parseCsv(text) { // handles quoted cells
+  const rows = [[]]; let cell = '', quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) { if (c !== '"') cell += c; else if (text[i + 1] === '"') cell += text[++i]; else quoted = false; }
+    else if (c === '"') quoted = true;
+    else if (c === ',') { rows.at(-1).push(cell); cell = ''; }
+    else if (c === '\n') { rows.at(-1).push(cell.replace(/\r$/, '')); rows.push([]); cell = ''; }
+    else cell += c;
+  }
+  rows.at(-1).push(cell);
+  return rows.filter(r => r.some(v => v.trim()));
+}
 async function render() {
   clearTimeout(timer);
   const pages = me ? memberPages : publicPages;
@@ -169,14 +196,28 @@ async function render() {
       if (form.id === 'login') { location.hash = 'Home'; location.reload(); } else $('msg').textContent = d.message;
     } catch (err) { $('msg').textContent = err.message; }
   };
+  for (const input of document.querySelectorAll('[data-import]')) input.onchange = async () => {
+    try {
+      const [head, ...lines] = parseCsv(await input.files[0].text());
+      const rows = lines.map(l => Object.fromEntries(head.map((h, i) => [h.trim().toLowerCase(), (l[i] || '').trim()])));
+      let done = 0;
+      while (done < rows.length) {
+        let batch = rows.slice(done, done + 30);
+        while (batch.length > 1 && JSON.stringify(batch).length > 7000) batch = batch.slice(0, -5);
+        await api(input.dataset.import, { host: site, rows: batch });
+        done += batch.length; $('msg').textContent = `Imported ${done} of ${rows.length} rows.`;
+      }
+    } catch (e) { $('msg').textContent += ' Stopped: ' + e.message; }
+    input.value = '';
+  };
   if ($('export')) $('export').onclick = async () => {
     const { conversions } = await api('journeys' + q()), ids = $('ids').value.split(',').map(v => v.trim()).filter(Boolean);
     const from = $('from').value, to = $('to').value;
     const cell = v => `"${String(v ?? '').replace(/^[=+\-@]/, "'$&").replace(/"/g, '""')}"`; // no spreadsheet formulas
     const rows = conversions.filter(c => (!ids.length || ids.includes(c.id)) && (!from || c.at.slice(0, 10) >= from) && (!to || c.at.slice(0, 10) <= to)).map(c => {
-      const t = c.touches.at(-1) || {}; return [c.id, c.name, c.value, c.currency, c.at, t.source, t.medium, t.campaign].map(cell).join(','); });
+      const t = c.touches.at(-1) || {}; return [c.id, c.name, c.value, c.currency, c.at, t.source, t.medium, t.campaign, c.life].map(cell).join(','); });
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([['id,name,value,currency,time,source,medium,campaign', ...rows].join('\n')], { type: 'text/csv' }));
+    a.href = URL.createObjectURL(new Blob([['id,name,value,currency,time,source,medium,campaign,customer_life', ...rows].join('\n')], { type: 'text/csv' }));
     a.download = 'semo-kpis.csv'; a.click();
   };
 }

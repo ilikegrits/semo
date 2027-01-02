@@ -37,6 +37,11 @@ document.querySelector('[name=semo_bid]').value = semo_bid || '';</pre>
     currency: 'USD', semo_bid: order.semo_bid })
 });</pre>
 <p>The same <code>name</code> and <code>id</code> updates the record. The reply’s <code>matched</code> field shows whether it was tied to a visitor.</p>
+<p>Python:</p>
+<pre>requests.post('https://semoptimizer.com/v1/events',
+    headers={'Authorization': f'Bearer {SEMO_KEY}'},
+    json={'name': 'lead', 'id': lead.id, 'value': 0, 'semo_bid': lead.semo_bid})</pre>
+<p>Send from your server after the lead or order is confirmed. Create and store <code>semo_bid</code> with the record first.</p>
 <h2>5. Optional: longer-lasting cookies</h2>
 <p>Forward <code>/_semo/</code> on your site to us. For nginx:</p>
 <pre>location /_semo/ {
