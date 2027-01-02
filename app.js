@@ -133,12 +133,13 @@ export async function app(req, res, { db, readBody, reload }) {
     const where = `site=eq.${encodeURIComponent(site)}`;
     if (route === 'examples') return send({ sessions: await db(`sessions?${where}&select=semo_sid,last_seen,source,medium,params,landing_path,referrer_domain,events(dropped,region)&order=last_seen.desc&limit=50`) });
     const since = new Date(Date.now() - 90 * 864e5).toISOString();
+    const media = await db(`media_weeks?host=eq.${encodeURIComponent(site)}&week=gte.${since.slice(0, 10)}&select=spend`);
     const [rows, visits] = await Promise.all([
       db(`conversions?host=eq.${encodeURIComponent(site)}&occurred_at=gte.${since}&order=occurred_at.desc&limit=1000`),
       db(`sessions?${where}&select=semo_vid,source,medium,campaign,started_at&order=started_at.desc&limit=1000`),
     ]);
     visits.reverse();
-    return send({ conversions: rows.map(c => ({ id: c.external_id, name: c.name, value: c.value, currency: c.currency, at: c.occurred_at,
+    return send({ spend: media.reduce((a, m) => a + Number(m.spend || 0), 0), conversions: rows.map(c => ({ life: c.customer_life, id: c.external_id, name: c.name, value: c.value, currency: c.currency, at: c.occurred_at,
       touches: visits.filter(v => c.semo_vid && v.semo_vid === c.semo_vid && Date.parse(v.started_at) <= Date.parse(c.occurred_at))
         .map(v => ({ source: v.source, medium: v.medium, campaign: v.campaign, at: v.started_at })) })) });
   }
@@ -150,6 +151,11 @@ export async function app(req, res, { db, readBody, reload }) {
       db(`policies?version=eq.${encodeURIComponent(row.policy_version)}`), db('parameters?active=is.true&select=name,category&order=category,name'),
       db(`sessions?site=eq.${where}&select=params,landing_path,referrer_domain&order=last_seen.desc&limit=50`)]);
     return send({ ...row, role: site.role, rules: policy[0].rules, fields, visits });
+  }
+  if (req.method === 'GET' && route === 'media') {
+    const site = url.searchParams.get('site');
+    if (!(await mine()).some(s => s.host === site)) fail('Not your website.', 403);
+    return send({ rows: await db(`media_weeks?host=eq.${encodeURIComponent(site)}&order=week.desc&limit=5000`) });
   }
   if (req.method !== 'POST') fail('Not found', 404);
   if (route === 'invite' || route === 'remove') {
@@ -194,6 +200,31 @@ export async function app(req, res, { db, readBody, reload }) {
     await db('site_changes', 'POST', { host, consent_level: `profile ${name}: excludes ${excluded.join(' ') || 'nothing'}`, changed_by: user.email });
     reload();
     return send({ message: `Saved “${name}”. It applies within a minute.` });
+  }
+  if (route === 'import' || route === 'media') {
+    const rows = Array.isArray(b.rows) && b.rows.length <= 50 ? b.rows : fail('No rows to import.');
+    const num = v => { if (v === undefined || v === '') return null; const n = Number(String(v).replace(/[$,]/g, '')); return Number.isFinite(n) ? n : fail(`Not a number: ${v}`); };
+    const date = v => { const d = new Date(v); return isNaN(d) ? fail(`Not a date: ${v}`) : d; };
+    if (route === 'media') {
+      const clean = rows.map(r => {
+        const d = date(r.week); d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7); // Monday
+        const channel = String(r.channel || '').trim().slice(0, 40) || fail('Every row needs a channel.');
+        return { host, week: d.toISOString().slice(0, 10), channel, spend: num(r.spend), impressions: num(r.impressions), revenue: num(r.total_revenue) };
+      });
+      await db('media_weeks?on_conflict=host,week,channel', 'POST', clean, 'resolution=merge-duplicates,return=representation');
+    } else for (const r of rows) {
+      if (!r.id || !r.name || String(r.id).includes('@')) fail('Each row needs a name and an id that is not an email address.');
+      const set = {};
+      if (r.value) set.value = num(r.value);
+      if (r.currency) set.currency = r.currency.toUpperCase().slice(0, 3);
+      if (r.customer_life) set.customer_life = /^new$/i.test(r.customer_life) ? 'new' : 'returning';
+      if (r.time) set.occurred_at = date(r.time).toISOString();
+      const row = { host, name: String(r.name).slice(0, 64), external_id: String(r.id).slice(0, 128) };
+      const found = await db(`conversions?host=eq.${encodeURIComponent(host)}&name=eq.${encodeURIComponent(row.name)}&external_id=eq.${encodeURIComponent(row.external_id)}&select=id`);
+      if (!found.length) await db('conversions', 'POST', { ...row, ...set });
+      else if (Object.keys(set).length) await db(`conversions?id=eq.${found[0].id}`, 'PATCH', set);
+    }
+    return send({ message: 'Imported.' });
   }
   if (route === 'key') return send({ key: await db('rpc/create_kpi_key', 'POST', { p_host: host }) });
   fail('Not found', 404);
